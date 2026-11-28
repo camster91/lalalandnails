@@ -1,0 +1,59 @@
+---
+import {offerRepairSlot} from '../../lib/repair-slots';
+import {getStaffAccess,isSameOriginWrite,privateHeaders} from '../../lib/auth';
+import {getD1} from '../../lib/db';
+import {studioReady} from '../../lib/studio-db';
+import {pilotEnabled} from '../../lib/portal-pilot';
+export const prerender=false;
+if(!pilotEnabled(Astro.url))return new Response('Not found',{status:404,headers:privateHeaders});
+Object.entries(privateHeaders).forEach(([k,v])=>Astro.response.headers.set(k,v));
+const access=await getStaffAccess(Astro.request);
+if(!access.user)return new Response('Staff sign-in required',{status:401,headers:privateHeaders});
+await studioReady();
+const db=getD1();
+let error='';
+if(Astro.request.method==='POST'){
+  if(!isSameOriginWrite(Astro.request))return new Response('Forbidden',{status:403,headers:privateHeaders});
+  const form=await Astro.request.formData();
+  const decision=String(form.get('decision')),message=String(form.get('reply')??'').trim();
+  if(form.get('action')==='release'){
+    const released=await db.prepare('DELETE FROM studio_repair_slots WHERE day=? AND appointment_id IS NULL AND start_at>?').bind(String(form.get('day')),Date.now()).run();
+    if(released.meta.changes)return Astro.redirect('/admin/repairs',303);
+    error='This repair slot is already booked or unavailable.';
+  }else if(form.get('action')==='offer'){
+    try{
+      if(await offerRepairSlot(db,String(form.get('date')),String(form.get('time'))))return Astro.redirect('/admin/repairs',303);
+    }catch{}
+    error='Choose a future weekday and a free 30-minute block. Booked repair slots cannot be moved here.';
+  }else if(!['approved','declined'].includes(decision)||!message||message.length>1200)error='Choose a decision and enter a message for the client.';
+  else {
+    const result=await db.prepare("UPDATE studio_repairs SET status=?,reply=?,reviewed_at=?,reviewed_by=? WHERE appointment_id=? AND status='received'")
+      .bind(decision,message,Date.now(),access.user.email,String(form.get('appointment'))).run();
+    if(result.meta.changes)return Astro.redirect('/admin/repairs',303);
+    error='Another staff action already updated this request. Review the latest status.';
+  }
+}
+const slots=(await db.prepare('SELECT day,start_at,appointment_id FROM studio_repair_slots WHERE end_at>? ORDER BY day LIMIT 60').bind(Date.now()).all<{day:string;start_at:number;appointment_id:string|null}>()).results;
+const rows=(await db.prepare(`SELECT r.appointment_id,r.nails,r.description,r.status,r.reply,r.submitted_at,(r.photo IS NOT NULL) has_photo,c.name,a.service_name,a.local_date FROM studio_repairs r
+  JOIN studio_appointments a ON a.id=r.appointment_id JOIN studio_clients c ON c.id=a.client_id
+  ORDER BY (r.status='received') DESC, r.submitted_at ASC`).all<{
+  has_photo:number;appointment_id:string;name:string;local_date:string;service_name:string;nails:string;description:string;
+  status:string;reply:string;submitted_at:number}>()).results;
+---
+<!doctype html><html lang="en-CA"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Repair requests · La La Land</title></head><body><main>
+<a href="/admin">Studio workspace</a><h1>Repair requests</h1>
+{error && <p role="alert">{error}</p>}
+<details><summary>Manage daily repair slots</summary><form method="post"><input type="hidden" name="action" value="offer"/>
+<label>Weekday <input type="date" name="date" required/></label><label>Start time in Toronto <input type="time" name="time" required/></label>
+<button>Save 30-minute slot</button></form>{slots.map(s=><p>{s.day} · {new Date(s.start_at).toLocaleTimeString('en-CA',{timeZone:'America/Toronto',timeStyle:'short'})} · {s.appointment_id?'Booked':'Available'}</p>)}{slots.some(s=>!s.appointment_id) && <form method="post"><input type="hidden" name="action" value="release"/><label>Available slot to release <select name="day" required><option value="">Choose a day</option>{slots.filter(s=>!s.appointment_id).map(s=><option value={s.day}>{s.day}</option>)}</select></label><button>Release unused slot</button></form>}</details>
+{!rows.length && <p>No repair requests yet.</p>}
+{rows.map(r=><article><h2>{r.name} · {r.service_name}</h2><p>Visit {r.local_date} · Filed {new Date(r.submitted_at).toLocaleString('en-CA',{timeZone:'America/Toronto'})}</p>
+ {r.has_photo===1 && <a href={'/api/admin/repair-photo/'+r.appointment_id}>View repair photo</a>}
+<p><strong>{r.nails}</strong><br/>{r.description}</p>
+{r.status==='received'?<form method="post"><input type="hidden" name="appointment" value={r.appointment_id}/>
+<label>Message to client<textarea name="reply" required maxlength="1200"></textarea></label>
+<button name="decision" value="approved">Approve repair</button> <button name="decision" value="declined">Decline repair</button></form>:<p>{r.status} · {r.reply}</p>}</article>)}
+</main></body></html>
+<style>
+body{background:#fff7f2;color:#401222;font:1rem/1.5 system-ui}main{max-width:45rem;margin:3rem auto;padding:1rem}article{background:white;border:1px solid #dbc6c7;border-radius:1rem;padding:1.2rem;margin:1rem 0}h1,h2{font-family:Georgia,serif}textarea{display:block;box-sizing:border-box;width:100%;min-height:5rem;font:inherit}button{background:#451222;color:white;border:0;padding:.75rem 1rem;border-radius:2rem;margin-top:.8rem}a{color:inherit}
+</style>

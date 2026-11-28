@@ -139,3 +139,48 @@ test('staff enrolment links a verified returning client and refuses a shared-add
  assert.equal(await clientWaiverStatus(db,'original'),'exempt');
  sql.close();
 });
+
+test('warranty survives a full calendar, enforces Toronto midnight and keeps one case per completed visit', async()=>{
+ const {sql,db}=await setup();
+ const {fileRepair,coveredVisits}=await import('../src/lib/repairs.ts');
+ sql.exec("INSERT INTO studio_clients(id,version,created_at,name) VALUES('c',1,1,'Client'),('x',1,1,'Other')");
+ sql.exec("INSERT INTO studio_services(id,version,name,category) VALUES('s',1,'Fill','Gel')");
+ const visit=(id,date,status)=>{const start=Date.parse(date+'T14:00:00Z');
+ sql.prepare('INSERT INTO studio_appointments(id,version,client_id,service_id,local_date,start_at,end_at,blocked_until,service_name,price_cents,status) VALUES(?,1,?,?,?,?,?,?,?,100,?)').run(id,'c','s',date,start,start+3600000,start+3600000,'Gel',status)};
+ visit('v','2026-10-26','completed');visit('cancel','2026-10-27','cancelled');
+ const last=Date.parse('2026-11-03T04:59:59.999Z');
+ sql.prepare("INSERT INTO studio_blocks VALUES('closure',1,?,?,?,NULL)").run(last-3600000,last+3600000,'Full');
+ assert.equal((await coveredVisits(db,'c'))[0].deadline,'2026-11-02');
+ assert.equal(await fileRepair(db,'x','v','Thumb','Chip',last),false);
+ assert.equal(await fileRepair(db,'c','cancel','Thumb','Chip',last),false);
+ assert.equal(await fileRepair(db,'c','v','Thumb','Chip',last+1),false);
+ assert.equal(await fileRepair(db,'c','v','Thumb','Chip',last),true);
+ assert.equal(await fileRepair(db,'c','v','Duplicate','Duplicate',last+1),true);
+ assert.equal(sql.prepare('SELECT description FROM studio_repairs').get().description,'Chip');
+ assert.equal((await coveredVisits(db,'x')).length,0);
+ sql.close();
+});
+
+test('one approved repair books on a regular appointment day and overlapping changes are rejected',async()=>{
+ const {sql,db}=await setup();
+ const {offerRepairSlot,bookRepairSlot}=await import('../src/lib/repair-slots.ts');
+ const {fileRepair}=await import('../src/lib/repairs.ts');
+ const {torontoInstant}=await import('../src/lib/studio-validation.ts');
+ sql.exec("INSERT INTO studio_clients(id,version,created_at,name) VALUES('a',1,1,'A'),('b',1,1,'B')");
+ sql.exec("INSERT INTO studio_services(id,version,name,category) VALUES('s',1,'Fill','Gel')");
+ const add=(id,client,day,status)=>{const t=torontoInstant(day,'10:00');sql.prepare("INSERT INTO studio_appointments(id,version,client_id,service_id,local_date,start_at,end_at,blocked_until,service_name,price_cents,status) VALUES(?,1,?,'s',?,?,?,?,'Fill',100,?)").run(id,client,day,t,t+7200000,t+7200000,status)};
+ add('first','a','2026-11-16','completed');add('second','b','2026-11-17','completed');add('regular','b','2026-11-25','confirmed');
+ const filed=torontoInstant('2026-11-18','10:00');
+ for(const [id,c] of [['first','a'],['second','b']])assert.ok(await fileRepair(db,c,id,'Left thumb','Chip',filed));
+ await assert.rejects(offerRepairSlot(db,'2026-11-25','11:00',filed),/repair_overlap/);
+ assert.ok(await offerRepairSlot(db,'2026-11-25','12:00',filed));
+ assert.equal(await bookRepairSlot(db,'a','first','2026-11-25',filed),false);
+ sql.exec("UPDATE studio_repairs SET status='approved'");
+ assert.equal(await bookRepairSlot(db,'b','first','2026-11-25',filed),false);
+ const outcomes=await Promise.all([bookRepairSlot(db,'a','first','2026-11-25',filed),bookRepairSlot(db,'b','second','2026-11-25',filed)]);
+ assert.equal(outcomes.filter(Boolean).length,1);
+ assert.equal(await offerRepairSlot(db,'2026-11-25','13:00',filed),false);
+ assert.throws(()=>sql.exec("UPDATE studio_appointments SET blocked_until=blocked_until+60000 WHERE id='regular'"),/booking_day_unavailable/);
+ assert.equal(sql.prepare("SELECT status FROM studio_appointments WHERE id='regular'").get().status,'confirmed');
+ sql.close();
+});

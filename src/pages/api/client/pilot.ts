@@ -1,3 +1,6 @@
+import {inspirationLimits,validateInspirationImage} from '../../../lib/booking-options';
+import {bookRepairSlot} from '../../../lib/repair-slots';
+import {fileRepair} from '../../../lib/repairs';
 import type {APIRoute} from 'astro';
 import {env} from 'cloudflare:workers';
 import {getD1} from '../../../lib/db';
@@ -12,6 +15,7 @@ export const POST:APIRoute=async ({request,url,cookies})=>{
   if(!pilotEnabled(url))return reply({},404);
   if(!isSameOriginWrite(request))return reply({},403);
   try {
+    if(Number(request.headers.get('content-length'))>400000)return reply({error:'The attachment is too large.'},413);
     const input=await request.formData(), read=(k:string)=>String(input.get(k)??'');
     const action=read('action'), db=getD1(), secret=env.PORTAL_PILOT_SECRET!;
     await studioReady();
@@ -33,6 +37,22 @@ export const POST:APIRoute=async ({request,url,cookies})=>{
     }
     const token=cookies.get(sessionCookie)?.value??'', client=await sessionClient(db,token);
     if(!client)return reply({error:'Sign in first.'},401);
+    if(action==='book-repair'){
+      const saved=await bookRepairSlot(db,client,read('appointment'),read('day'));
+      return saved?reply({ok:true}):reply({error:'That repair slot is unavailable. Refresh to see the latest times.'},409);
+    }
+    if(action==='repair'){
+      const receivedAt=Date.now(), upload=input.get('photo');
+      let photo:{bytes:ArrayBuffer;mime:string}|undefined;
+      if(upload instanceof File && upload.size){
+        if(upload.size>inspirationLimits.bytes)return reply({error:'Choose a JPEG or PNG under 300 KB.'},400);
+        const bytes=await upload.arrayBuffer();
+        try{validateInspirationImage(new Uint8Array(bytes),upload.type);}catch{return reply({error:'Choose a valid JPEG or PNG under 300 KB.'},400);}
+        photo={bytes,mime:upload.type};
+      }
+      const saved=await fileRepair(db,client,read('appointment'),read('nails'),read('description'),receivedAt,photo);
+      return saved?reply({ok:true}):reply({error:'Check the visit, warranty deadline and repair details.'},400);
+    }
     if(action==='logout'){
       await db.prepare('DELETE FROM portal_sessions WHERE digest=?').bind(await digest(token)).run();
       cookies.delete(sessionCookie,{path:'/',secure:true});return reply({ok:true});
