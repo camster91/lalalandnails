@@ -422,6 +422,21 @@ export async function startStudio() {
               )
               .join("") ||
             '<p class="studio-muted">No appointments saved yet.</p>');
+        if(target && result?.pilot && !result.linked && client.email){
+          const link=document.createElement("button");
+          link.type="button";
+          link.textContent="Confirm returning client and link portal";
+          target.appendChild(link);
+          link.addEventListener("click",async()=>{
+            if(!window.confirm(`Have you verified that ${client.name} is a returning client and controls ${client.email}? This gives that address portal access to this profile.`))return;
+            link.disabled=true;
+            try{
+              await api("/api/admin/client-history",{id:client.id,email:client.email,confirmed:true});
+              link.textContent="Returning client linked";
+              target.querySelector("p")!.textContent=waiverStatus==="signed"?"Waiver · Signed":"Waiver · Existing client — staff confirmed";
+            }catch(error){link.disabled=false;toast(error instanceof Error?error.message:"Could not link client.");}
+          });
+        }
       }
       return;
     }

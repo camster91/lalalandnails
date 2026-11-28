@@ -123,3 +123,19 @@ test('verified pilot client returns on a second device with one waiver and one l
  assert.equal(sql.prepare('SELECT COUNT(*) n FROM studio_clients').get().n,1);
  sql.close();
 });
+
+test('staff enrolment links a verified returning client and refuses a shared-address collision',async()=>{
+ const {db,sql}=await setup();
+ const {enrolReturningClient}=await import('../src/lib/portal-enrolment.ts');
+ const {issueChallenge,redeem,sessionClient}=await import('../src/lib/portal-identity.ts');
+ const {clientWaiverStatus}=await import('../src/lib/client-waiver.ts');
+ sql.exec("INSERT INTO studio_clients(id,version,created_at,name,email) VALUES('original',1,1,'Returning','Legacy@example.test'),('other',1,1,'Other','legacy@example.test')");
+ await enrolReturningClient(db,'original','legacy@example.test','test-staff');
+ await assert.rejects(enrolReturningClient(db,'other','legacy@example.test','test-staff'));
+ assert.equal(await clientWaiverStatus(db,'other'),'required');
+ const c=await issueChallenge(db,'legacy@example.test','test-network','test-key');
+ const session=await redeem(db,c.id,c.link,'test-key',false);
+ assert.equal(await sessionClient(db,session.token),'original');
+ assert.equal(await clientWaiverStatus(db,'original'),'exempt');
+ sql.close();
+});
