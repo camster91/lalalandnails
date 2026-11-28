@@ -44,8 +44,15 @@ function showVerify(id:string,proof=''){
   verify.querySelector<HTMLElement>('[data-code]')!.hidden=!!proof;
   (proof?verify.querySelector('button')!:field).focus();
 }
-const params=new URLSearchParams(location.hash.slice(1));
-if(params.has('proof')&&params.has('id')){showVerify(params.get('id')!,params.get('proof')!);history.replaceState(null,'',location.pathname);}
+function openSignInLink(){
+  const params=new URLSearchParams(location.hash.slice(1));
+  if(params.has('proof') && params.has('id')){
+    showVerify(params.get('id')!,params.get('proof')!);
+    history.replaceState(null,'',location.pathname);
+  }
+}
+openSignInLink();
+window.addEventListener('hashchange',openSignInLink);
 document.querySelectorAll<HTMLFormElement>('form[data-action]').forEach(form=>form.addEventListener('submit',async event=>{
   event.preventDefault();
   const data=new FormData(form);
