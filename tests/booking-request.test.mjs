@@ -9,8 +9,8 @@ import {bookingDetails,bookingInspiration} from '../src/lib/booking-details.ts';
 import {monthAvailability} from '../src/lib/booking-availability.ts';
 async function setup(){
  const sql=new DatabaseSync(':memory:');
- const prepare=(query,params=[])=>({bind:(...v)=>prepare(query,v.map(x=>x instanceof ArrayBuffer?new Uint8Array(x):x)),first:async()=>sql.prepare(query).get(...params)||null,all:async()=>({results:sql.prepare(query).all(...params)}),run:async()=>({meta:sql.prepare(query).run(...params)})});
- const db={prepare,batch:async stmts=>{sql.exec('BEGIN');try{const out=[];for(const s of stmts)out.push(await s.run());sql.exec('COMMIT');return out;}catch(e){sql.exec('ROLLBACK');throw e;}}};
+ const prepare=(query,params=[])=>({bind:(...v)=>prepare(query,v.map(x=>x instanceof ArrayBuffer?new Uint8Array(x):x)),first:async()=>sql.prepare(query).get(...params)||null,all:async()=>{const results=sql.prepare(query).all(...params);return {results,meta:sql.prepare("SELECT changes() AS changes").get()}},run:async()=>({meta:sql.prepare(query).run(...params)})});
+ const db={prepare,batch:async stmts=>{sql.exec('BEGIN');try{const out=[];for(const s of stmts)out.push(await s.all());sql.exec('COMMIT');return out;}catch(e){sql.exec('ROLLBACK');throw e;}}};
  await initializeDatabase(db);await initializeStudio(db);const sent=[];
  return {sql,db,sent,dependencies:{db,ready:async()=>{},allowDraft:true,send:async message=>{sent.push(message);}}};
 }
@@ -96,4 +96,30 @@ test('only one confirmed save signals a lead, without passing booking data', asy
    track(retry.status, await retry.json());
    assert.deepEqual(events, [[]]);
  } finally { sql.close(); }
+});
+
+test('verified pilot client returns on a second device with one waiver and one linked request', async()=>{
+ const {db,sql,dependencies}=await setup();
+ const {issueChallenge,redeem,sessionClient}=await import('../src/lib/portal-identity.ts');
+ const {clientWaiverStatus}=await import('../src/lib/client-waiver.ts');
+ const issue=()=>issueChallenge(db,'pilot@example.test','192.0.2.1','test-secret');
+ const first=await issue();
+ const session=await redeem(db,first.id,first.code,'test-secret',true);
+ const client=await sessionClient(db,session.token);
+ assert.ok(client);
+ assert.equal(await clientWaiverStatus(db,client),'required');
+ assert.equal(await redeem(db,first.id,first.link,'test-secret',true),null);
+ sql.prepare("INSERT INTO client_waivers VALUES(?,'signed',1,?,'pilot','Sample only','Pilot')").run(client,client);
+ const response=await handleBookingRequest(request(),{...dependencies,portalClient:client});
+ assert.equal(response.status,201);
+ const booking=await response.json();
+ assert.equal(sql.prepare('SELECT client_id FROM portal_requests WHERE request_id=?').get(booking.id).client_id,client);
+ const second=await issue();
+ const other=await redeem(db,second.id,second.link,'test-secret',false);
+ assert.equal(await sessionClient(db,other.token),client);
+ assert.equal(await clientWaiverStatus(db,client),'signed');
+ assert.equal(session.maxAge,90*86400);
+ assert.equal(await sessionClient(db,session.token,Date.now()+session.maxAge*1000+1),null);
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM studio_clients').get().n,1);
+ sql.close();
 });

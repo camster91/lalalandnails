@@ -400,23 +400,28 @@ export async function startStudio() {
             : ""),
       );
       if (client) {
-        const history = demo
-          ? state.appointments.filter((a) => a.client_id === client.id)
-          : (
-              await api(
-                `/api/admin/client-history?id=${encodeURIComponent(client.id)}`,
-              )
-            ).appointments;
         const target = body.querySelector("#client-history");
+        const result = demo ? null : await api(
+          `/api/admin/client-history?id=${encodeURIComponent(client.id)}`,
+        );
+        const history = result?.appointments ?? state.appointments.filter((a) => a.client_id === client.id);
+        const waiverStatus = result?.waiverStatus ??
+          (history.some((a: Row) => a.status === "completed") ? "returning" : "required");
+        const labels: Record<string, string> = {
+          required: "Signature needed",
+          signed: "Signed",
+          exempt: "Existing client — staff confirmed",
+          returning: "Existing client — completed visit",
+        };
         if (target)
-          target.innerHTML =
+          target.innerHTML = `<p><strong>Waiver</strong> · ${esc(labels[waiverStatus] ?? "Status unavailable")}</p>` + (
             history
               .map(
                 (a: Row) =>
                   `<p>${dateLabel(torontoDate(new Date(a.start_at)))} · ${esc(a.service_name)} · ${esc(a.status)}</p>`,
               )
               .join("") ||
-            '<p class="studio-muted">No appointments saved yet.</p>';
+            '<p class="studio-muted">No appointments saved yet.</p>');
       }
       return;
     }

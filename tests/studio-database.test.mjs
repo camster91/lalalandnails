@@ -259,3 +259,21 @@ test('manual enquiry conversion is unique and reports preserve booked price afte
  const snap=await studioSnapshot(db,'2026-10-23');assert.equal(snap.report.booking_value,6500);assert.equal(snap.report.completed,1);assert.equal(snap.paid.total,0);assert.equal(snap.attention.length,0);
  sql.close();
 });
+
+test("waiver distinguishes a signature, a confirmed exemption and historical attendance", async () => {
+  const { sql, db } = database();
+  const { clientWaiverStatus } = await import("../src/lib/client-waiver.ts");
+  sql.exec("INSERT INTO studio_clients(id,version,created_at,name) VALUES('a',1,0,'Pilot'),('b',1,0,'Second')");
+  assert.equal(await clientWaiverStatus(db, 'a'), 'required');
+  sql.exec("INSERT INTO studio_services(id,version,name,category) VALUES('s',1,'Fill','Gel')");
+  sql.exec("INSERT INTO studio_appointments(id,version,client_id,service_id,start_at,end_at,blocked_until,service_name,price_cents,status) VALUES('visit',1,'a','s',1,2,2,'Fill',100,'cancelled')");
+  assert.equal(await clientWaiverStatus(db, 'a'), 'required');
+  sql.exec("UPDATE studio_appointments SET status='completed'");
+  assert.equal(await clientWaiverStatus(db, 'a'), 'returning');
+  assert.equal(await clientWaiverStatus(db, 'b'), 'required');
+  assert.throws(() => sql.exec("INSERT INTO client_waivers(client_id,status,recorded_at,recorded_by) VALUES('a','signed',1,'client')"));
+  sql.exec("INSERT INTO client_waivers VALUES('a','signed',1,'client','v1','Pilot wording','Pilot')");
+  assert.equal(await clientWaiverStatus(db, 'a'), 'signed');
+  sql.exec("INSERT INTO client_waivers(client_id,status,recorded_at,recorded_by) VALUES('b','exempt',1,'staff')");
+  assert.equal(await clientWaiverStatus(db, 'b'), 'exempt');
+});

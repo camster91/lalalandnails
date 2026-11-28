@@ -1,0 +1,64 @@
+---
+import {privateHeaders} from '../lib/auth';
+import {getD1} from '../lib/db';
+import {studioReady} from '../lib/studio-db';
+import {sessionClient} from '../lib/portal-identity';
+import {pilotEnabled,pilotWaiver,sessionCookie} from '../lib/portal-pilot';
+import {clientWaiverStatus} from '../lib/client-waiver';
+export const prerender=false;
+if(!pilotEnabled(Astro.url))return new Response('Not found',{status:404,headers:privateHeaders});
+for(const [key,value] of Object.entries(privateHeaders))Astro.response.headers.set(key,value);
+await studioReady();
+const db=getD1();
+const client=await sessionClient(db,Astro.cookies.get(sessionCookie)?.value??'');
+const status=client?await clientWaiverStatus(db,client):null;
+const receipt=client && status==='signed'?await db.prepare('SELECT signer,wording FROM client_waivers WHERE client_id=?').bind(client).first<{signer:string;wording:string}>():null;
+const visits=client?await db.prepare('SELECT r.preferred_date,r.preferred_time,r.status FROM portal_requests p JOIN booking_requests r ON r.id=p.request_id WHERE p.client_id=? ORDER BY r.created_at DESC LIMIT 20').bind(client).all<{preferred_date:string;preferred_time:string;status:string}>():null;
+---
+<!doctype html><html lang="en-CA"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>Your visits · La La Land</title></head>
+<body><main><img src="/brand/nail-hub-lockup.webp" alt="La La Land Nail Hub" width="110"/><h1>Your visits</h1>
+{!client ? <>
+<form data-action="start"><label>Email address<input type="email" name="email" autocomplete="email" required/></label><button>Email my sign-in code</button></form>
+<form data-action="verify" hidden><input type="hidden" name="id"/><label data-code>Sign-in code<input name="proof" autocomplete="one-time-code" inputmode="numeric" required/></label><label><input type="checkbox" name="trusted"/> Keep me signed in on this device for 90 days</label><button>Confirm sign-in</button></form>
+</> : <>
+{status==='required'? <form data-action="sign"><h2>First-visit waiver</h2><p>{pilotWaiver.wording}</p><input type="hidden" name="version" value={pilotWaiver.version}/><label>Full name<input name="name" autocomplete="name" minlength="2" maxlength="100" required/></label><label><input type="checkbox" name="agree" required/> I have read and agree to this wording.</label><button>Sign and continue</button></form> :
+<><a class="button" href="/#booking">Request an appointment</a>{receipt && <details><summary>Your signed waiver</summary><p>{receipt.wording}</p><p>Signed by {receipt.signer}</p></details>}</>}
+{visits?.results.length ? <section><h2>Your requests</h2>{visits.results.map(v=><p>{v.preferred_date} · {v.preferred_time} Toronto time · {v.status}</p>)}</section>:null}
+<form data-action="logout"><button>Sign out</button></form></>}
+<p role="status" id="notice"></p></main></body></html>
+<style>
+:global(body){margin:0;background:#fff6ef;color:#390e1a;font:1rem/1.55 system-ui}
+main{max-width:31rem;margin:clamp(1rem,7vh,5rem) auto;padding:clamp(1.3rem,5vw,3.5rem);border-radius:2rem;background:#fffaf5;border:1px solid #e4c9c8}
+img{padding:.6rem;background:#380909;border-radius:.7rem}h1,h2{font-family:Georgia,serif;font-weight:400}h1{font-size:clamp(2.5rem,8vw,4rem);line-height:1.05}form,details{margin:1.5rem 0}label{display:block;margin:1rem 0}input:not([type=checkbox]){display:block;margin-top:.4rem;box-sizing:border-box;width:100%;font:inherit;border:1px solid #9e777b;border-radius:.6rem;padding:.65rem}
+button,.button{display:inline-block;border:0;border-radius:2rem;padding:.8rem 1.3rem;background:#451222;color:white;font:inherit;text-decoration:none;cursor:pointer}button:disabled{opacity:.6} :focus-visible{outline:3px solid #99556e;outline-offset:3px}
+</style>
+<script>
+const verify=document.querySelector<HTMLFormElement>('[data-action=verify]');
+const notice=document.querySelector<HTMLElement>('#notice')!;
+function showVerify(id:string,proof=''){
+  if(!verify)return;
+  verify.hidden=false;
+  (verify.elements.namedItem('id') as HTMLInputElement).value=id;
+  const field=verify.elements.namedItem('proof') as HTMLInputElement;
+  field.value=proof;
+  verify.querySelector<HTMLElement>('[data-code]')!.hidden=!!proof;
+  (proof?verify.querySelector('button')!:field).focus();
+}
+const params=new URLSearchParams(location.hash.slice(1));
+if(params.has('proof')&&params.has('id')){showVerify(params.get('id')!,params.get('proof')!);history.replaceState(null,'',location.pathname);}
+document.querySelectorAll<HTMLFormElement>('form[data-action]').forEach(form=>form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const data=new FormData(form);
+  data.set('action',form.dataset.action!);
+  const button=form.querySelector('button')!;
+  button.disabled=true;
+  try{
+    const response=await fetch('/api/client/pilot',{method:'POST',body:data});
+    const result=await response.json() as {id?:string;error?:string};
+    if(!response.ok)throw Error(result.error||'Please try again.');
+    if(result.id){showVerify(result.id);notice.textContent='Check your email for a code or sign-in link.';}
+    else location.reload();
+  }catch(e){notice.textContent=e instanceof Error?e.message:'Please try again.';}
+  finally{button.disabled=false;}
+}));
+</script>

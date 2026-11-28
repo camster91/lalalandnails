@@ -1,3 +1,4 @@
+import { clientWaiverStatus } from '../../../lib/client-waiver';
 import type { APIRoute } from "astro";
 import { getStaffAccess, privateHeaders } from "../../../lib/auth";
 import { getD1 } from "../../../lib/db";
@@ -22,7 +23,7 @@ export const GET: APIRoute = async ({ request, url }) => {
       )
       .bind(id)
       .all();
-    return json({ appointments: appointments.results, limit: 100 });
+    return json({ appointments: appointments.results, limit: 100, waiverStatus: await clientWaiverStatus(getD1(), id) });
   } catch (error) {
     return json(
       {

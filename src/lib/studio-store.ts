@@ -163,6 +163,8 @@ export async function saveStudioCommand(
       if(linkedRequest){
         const lead=await db.prepare('SELECT id,requested_start FROM booking_requests WHERE id=? AND archived_at IS NULL').bind(linkedRequest).first<{id:string;requested_start:number|null}>();
         if(!lead)throw new StudioError('This enquiry is unavailable.',409);
+        const owner=await db.prepare('SELECT client_id FROM portal_requests WHERE request_id=?').bind(linkedRequest).first<{client_id:string}>();
+        if(owner && owner.client_id!==c.clientId)throw new StudioError('Choose the verified client linked to this portal request.',409);
         publicBlock=lead.requested_start!=null;
       }
       if(publicBlock){

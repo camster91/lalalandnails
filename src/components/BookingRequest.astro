@@ -1,4 +1,5 @@
 ---
+import {pilotEnabled} from '../lib/portal-pilot';
 import BookingInspiration from './BookingInspiration.astro';
 import BookingPreferences from './BookingPreferences.astro';
 import { siteConfig } from '../data/site';
@@ -46,6 +47,7 @@ import { pricingDraft } from '../data/pricing';
     </fieldset>
     <BookingPreferences />
     <fieldset data-booking-step="2"><legend tabindex="-1">3. Your details &amp; inspiration</legend>
+    {pilotEnabled(Astro.url) && <p><a href="/client" target="_blank" rel="noopener">Open your client portal to sign in or review your waiver</a>. Your booking stays open here.</p>}
     <div data-booking-review class="booking-review"></div>
     <button type="button" class="text-link" data-step-back="1">Back to service</button>
     <div class="booking-form__honeypot" aria-hidden="true">

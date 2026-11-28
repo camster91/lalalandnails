@@ -3,6 +3,8 @@
 declare namespace Cloudflare {
   interface Env {
     DB: D1Database;
+    PORTAL_PILOT_SECRET?: string;
+    PORTAL_PILOT_ORIGIN?: string;
     BOOKING_EMAIL?: SendEmail;
     OPENAI_API_KEY?: string;
     OPENAI_MODEL?: string;

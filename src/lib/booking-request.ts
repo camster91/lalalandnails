@@ -6,7 +6,7 @@ import {normalizePhone,recentPhoneSql} from './phone.ts';
 import {allowBookingRequest} from './booking-rate-limit.ts';
 import {leadSource} from './lead-source.ts';
 export type BookingNotification={from:{email:string;name:string};to:string;subject:string;text:string;html:string};
-type Dependencies={db:D1Database;ready:()=>Promise<void>;send:(message:BookingNotification)=>Promise<void>;allowDraft:boolean};
+type Dependencies={portalClient?:string;db:D1Database;ready:()=>Promise<void>;send:(message:BookingNotification)=>Promise<void>;allowDraft:boolean};
 const CONTACT_METHODS=new Set(['call','text']);
 export async function handleBookingRequest(request:Request,dependencies:Dependencies){
   try {
@@ -55,7 +55,7 @@ export async function handleBookingRequest(request:Request,dependencies:Dependen
     }
 
     const now = Date.now();
-    const saved=await saveTimedRequest(dependencies.db,{name,phone:phone!,contactMethod,notes,leadSource:leadSource(input.leadSource),preferredDate,preferredTime,details:{selection:selection!,links,images}},now);
+    const saved=await saveTimedRequest(dependencies.db,{portalClient:dependencies.portalClient,name,phone:phone!,contactMethod,notes,leadSource:leadSource(input.leadSource),preferredDate,preferredTime,details:{selection:selection!,links,images}},now);
     const id=saved.id;
 
     // Save the request first so an email outage cannot lose a client's enquiry.
