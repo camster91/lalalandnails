@@ -1,4 +1,6 @@
 ---
+import {torontoInstant} from '../../lib/studio-validation';
+import {fileRepair,repairUpdates} from '../../lib/repairs';
 import {offerRepairSlot} from '../../lib/repair-slots';
 import {getStaffAccess,isSameOriginWrite,privateHeaders} from '../../lib/auth';
 import {getD1} from '../../lib/db';
@@ -16,7 +18,15 @@ if(Astro.request.method==='POST'){
   if(!isSameOriginWrite(Astro.request))return new Response('Forbidden',{status:403,headers:privateHeaders});
   const form=await Astro.request.formData();
   const decision=String(form.get('decision')),message=String(form.get('reply')??'').trim();
-  if(form.get('action')==='release'){
+  if(form.get('action')==='manual'){
+    const get=(k:string)=>String(form.get(k)??'');
+    try{
+      const visit=await db.prepare("SELECT client_id,start_at FROM studio_appointments WHERE id=? AND status='completed'").bind(get('visit')).first<{client_id:string;start_at:number}>();
+      const [date,time]=get('contact').split('T'),received=torontoInstant(date,time);
+      if(visit && received>=visit.start_at && received<=Date.now() && await fileRepair(db,visit.client_id,get('visit'),get('nails'),get('details'),received,undefined,access.user.email))return Astro.redirect('/admin/repairs',303);
+    }catch{}
+    error='Check the completed visit, original Toronto contact time, warranty deadline and repair details.';
+  }else if(form.get('action')==='release'){
     const released=await db.prepare('DELETE FROM studio_repair_slots WHERE day=? AND appointment_id IS NULL AND start_at>?').bind(String(form.get('day')),Date.now()).run();
     if(released.meta.changes)return Astro.redirect('/admin/repairs',303);
     error='This repair slot is already booked or unavailable.';
@@ -33,6 +43,8 @@ if(Astro.request.method==='POST'){
     error='Another staff action already updated this request. Review the latest status.';
   }
 }
+const updates=await repairUpdates(db);
+const completed=(await db.prepare("SELECT a.id,c.name,a.service_name,a.local_date FROM studio_appointments a JOIN studio_clients c ON c.id=a.client_id WHERE a.status='completed' AND NOT EXISTS(SELECT 1 FROM studio_repairs r WHERE r.appointment_id=a.id) ORDER BY a.start_at DESC").all<{id:string;name:string;service_name:string;local_date:string}>()).results;
 const slots=(await db.prepare('SELECT day,start_at,appointment_id FROM studio_repair_slots WHERE end_at>? ORDER BY day LIMIT 60').bind(Date.now()).all<{day:string;start_at:number;appointment_id:string|null}>()).results;
 const rows=(await db.prepare(`SELECT r.appointment_id,r.nails,r.description,r.status,r.reply,r.submitted_at,(r.photo IS NOT NULL) has_photo,c.name,a.service_name,a.local_date FROM studio_repairs r
   JOIN studio_appointments a ON a.id=r.appointment_id JOIN studio_clients c ON c.id=a.client_id
@@ -43,6 +55,7 @@ const rows=(await db.prepare(`SELECT r.appointment_id,r.nails,r.description,r.st
 <!doctype html><html lang="en-CA"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Repair requests · La La Land</title></head><body><main>
 <a href="/admin">Studio workspace</a><h1>Repair requests</h1>
 {error && <p role="alert">{error}</p>}
+<details><summary>Record a request received outside the portal</summary><form method="post"><input type="hidden" name="action" value="manual"/><label>Completed visit<select name="visit" required><option value="">Choose a visit</option>{completed.map(v=><option value={v.id}>{v.name} · {v.local_date} · {v.service_name}</option>)}</select></label><label>Original contact (Toronto time)<input type="datetime-local" name="contact" required/></label><label>Affected nails<input name="nails" maxlength="120" required/></label><label>What happened?<textarea name="details" maxlength="1200" required></textarea></label><button>Record request</button></form></details>
 <details><summary>Manage daily repair slots</summary><form method="post"><input type="hidden" name="action" value="offer"/>
 <label>Weekday <input type="date" name="date" required/></label><label>Start time in Toronto <input type="time" name="time" required/></label>
 <button>Save 30-minute slot</button></form>{slots.map(s=><p>{s.day} · {new Date(s.start_at).toLocaleTimeString('en-CA',{timeZone:'America/Toronto',timeStyle:'short'})} · {s.appointment_id?'Booked':'Available'}</p>)}{slots.some(s=>!s.appointment_id) && <form method="post"><input type="hidden" name="action" value="release"/><label>Available slot to release <select name="day" required><option value="">Choose a day</option>{slots.filter(s=>!s.appointment_id).map(s=><option value={s.day}>{s.day}</option>)}</select></label><button>Release unused slot</button></form>}</details>
@@ -50,6 +63,7 @@ const rows=(await db.prepare(`SELECT r.appointment_id,r.nails,r.description,r.st
 {rows.map(r=><article><h2>{r.name} · {r.service_name}</h2><p>Visit {r.local_date} · Filed {new Date(r.submitted_at).toLocaleString('en-CA',{timeZone:'America/Toronto'})}</p>
  {r.has_photo===1 && <a href={'/api/admin/repair-photo/'+r.appointment_id}>View repair photo</a>}
 <p><strong>{r.nails}</strong><br/>{r.description}</p>
+{updates.filter(u=>u.appointment_id===r.appointment_id).map(u=><p>{u.message} {u.has_photo===1 && <a href={'/api/admin/repair-photo/'+u.id+'?update=1'}>View additional photo</a>}</p>)}
 {r.status==='received'?<form method="post"><input type="hidden" name="appointment" value={r.appointment_id}/>
 <label>Message to client<textarea name="reply" required maxlength="1200"></textarea></label>
 <button name="decision" value="approved">Approve repair</button> <button name="decision" value="declined">Decline repair</button></form>:<p>{r.status} · {r.reply}</p>}</article>)}

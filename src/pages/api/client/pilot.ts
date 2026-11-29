@@ -3,14 +3,14 @@ import {sendText,supportedPush,testRecipient} from '../../../lib/studio-delivery
 import {joinList,confirmMemberVisit,moveMemberVisit} from '../../../lib/membership';
 import {inspirationLimits,validateInspirationImage} from '../../../lib/booking-options';
 import {bookRepairSlot} from '../../../lib/repair-slots';
-import {fileRepair} from '../../../lib/repairs';
+import {fileRepair,appendRepairUpdate} from '../../../lib/repairs';
 import type {APIRoute} from 'astro';
 import {env} from 'cloudflare:workers';
 import {getD1} from '../../../lib/db';
 import {studioReady} from '../../../lib/studio-db';
 import {privateHeaders,isSameOriginWrite} from '../../../lib/auth';
 import {pilotEnabled,pilotWaiver,sessionCookie} from '../../../lib/portal-pilot';
-import {issueChallenge,redeem,sessionClient,digest} from '../../../lib/portal-identity';
+import {issueChallenge,redeem,sessionClient,digest,revokeClientSessions} from '../../../lib/portal-identity';
 import {clientWaiverStatus} from '../../../lib/client-waiver';
 export const prerender=false;
 const reply=(data:unknown,status=200)=>Response.json(data,{status,headers:privateHeaders});
@@ -104,7 +104,7 @@ export const POST:APIRoute=async ({request,url,cookies})=>{
       const saved=await bookRepairSlot(db,client,read('appointment'),read('day'));
       return saved?reply({ok:true}):reply({error:'That repair slot is unavailable. Refresh to see the latest times.'},409);
     }
-    if(action==='repair'){
+    if(action==='repair'||action==='repair-update'){
       const receivedAt=Date.now(), upload=input.get('photo');
       let photo:{bytes:ArrayBuffer;mime:string}|undefined;
       if(upload instanceof File && upload.size){
@@ -113,10 +113,12 @@ export const POST:APIRoute=async ({request,url,cookies})=>{
         try{validateInspirationImage(new Uint8Array(bytes),upload.type);}catch{return reply({error:'Choose a valid JPEG or PNG under 300 KB.'},400);}
         photo={bytes,mime:upload.type};
       }
-      const saved=await fileRepair(db,client,read('appointment'),read('nails'),read('description'),receivedAt,photo);
+      const saved=action==='repair-update'?await appendRepairUpdate(db,client,read('appointment'),read('updateId'),read('description'),photo):await fileRepair(db,client,read('appointment'),read('nails'),read('description'),receivedAt,photo);
       return saved?reply({ok:true}):reply({error:'Check the visit, warranty deadline and repair details.'},400);
     }
-    if(action==='logout'){
+    if(action==='logout'||action==='logout-all'){
+      if(action==='logout-all')await revokeClientSessions(db,client);
+      else
       await db.prepare('DELETE FROM portal_sessions WHERE digest=?').bind(await digest(token)).run();
       cookies.delete(sessionCookie,{path:'/',secure:true});return reply({ok:true});
     }

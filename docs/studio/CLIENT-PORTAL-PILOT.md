@@ -31,3 +31,9 @@ Persist business events and outbound jobs atomically before delivery. Use idempo
 6. Test keyboard navigation, labels, focus, screen-reader feedback, real iPhone and Android install and notification flows, offline handling and shared-device logout. Rehearse rollback and outbound pause. Record evidence before release.
 
 Final waiver wording, minor-client handling, insurer review, provider charges and production rollout require specific decisions against actual copy, costs and release evidence. No live campaign is part of the staging pilot.
+
+### CRM email delivery and event setup
+
+The existing Cloudflare email binding handles pilot sign-in. For CRM email with inbound replies and verifiable provider bounce events, the Worker also supports Postmark. Set POSTMARK_SERVER_TOKEN, STUDIO_REPLY_TO (the configured inbound address or forwarding alias), and STUDIO_EMAIL_WEBHOOK_SECRET on the isolated pilot Worker. Set POSTMARK_BROADCAST_STREAM for campaigns. Use the same sender identity and pilot recipient allowlist as the delivery queue. Enable a provider account or paid sends only after approval.
+
+Configure the inbound webhook at /api/client/email-events?kind=inbound and the bounce webhook at /api/client/email-events?kind=bounce. Each uses HTTP Basic authentication with username studio and password STUDIO_EMAIL_WEBHOOK_SECRET. Deliver through HTTPS. Keep these credentials out of source control. Replies from recognised client email addresses appear in the staff conversation list. Unknown senders are ignored. Bounce events are correlated to the recipient and outbound message. A provider-marked inactive address is suppressed on subsequent CRM email dispatches. Transactional sign-in and SMS have separate configuration.

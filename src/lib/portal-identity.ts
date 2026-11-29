@@ -49,3 +49,7 @@ export async function sessionClient(db:D1Database,token:string,now=Date.now()){
   if(!token)return null;
   return (await db.prepare('SELECT client_id FROM portal_sessions WHERE digest=? AND expires>?').bind(await digest(token),now).first<{client_id:string}>())?.client_id ?? null;
 }
+
+export async function revokeClientSessions(db:D1Database,client:string){
+  await db.prepare('DELETE FROM portal_sessions WHERE client_id=?').bind(client).run();
+}

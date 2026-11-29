@@ -1,4 +1,11 @@
 export const communicationsSchema=[
+ `CREATE TABLE IF NOT EXISTS studio_campaign_visits(client_id TEXT PRIMARY KEY REFERENCES studio_clients(id),campaign TEXT NOT NULL REFERENCES campaign_drafts(id),visited_at INTEGER NOT NULL)`,
+ `CREATE TABLE IF NOT EXISTS studio_campaign_bookings(request_id TEXT PRIMARY KEY REFERENCES booking_requests(id),campaign TEXT NOT NULL REFERENCES campaign_drafts(id))`,
+ `CREATE TRIGGER IF NOT EXISTS campaign_request_attribution AFTER INSERT ON portal_requests BEGIN
+ INSERT OR IGNORE INTO studio_campaign_bookings SELECT NEW.request_id,campaign FROM studio_campaign_visits WHERE client_id=NEW.client_id AND visited_at>=unixepoch()*1000-604800000;
+ DELETE FROM studio_campaign_visits WHERE client_id=NEW.client_id; END`,
+ `CREATE TABLE IF NOT EXISTS studio_email_bounces(provider_event TEXT PRIMARY KEY,message_id INTEGER NOT NULL REFERENCES client_messages(id),recipient TEXT NOT NULL,inactive INTEGER NOT NULL,received_at INTEGER NOT NULL)`,
+ `CREATE INDEX IF NOT EXISTS studio_email_suppression ON studio_email_bounces(recipient,inactive)`,
  `CREATE TABLE IF NOT EXISTS campaign_drafts(id TEXT PRIMARY KEY,subject TEXT NOT NULL,body TEXT NOT NULL,channel TEXT NOT NULL,segment TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'draft',due INTEGER NOT NULL)`,
 
  `CREATE TABLE IF NOT EXISTS client_contact(client_id TEXT PRIMARY KEY REFERENCES studio_clients(id),mobile TEXT UNIQUE,channel TEXT NOT NULL DEFAULT 'email',email_marketing INTEGER NOT NULL DEFAULT 0,sms_marketing INTEGER NOT NULL DEFAULT 0,unsubscribe_key TEXT NOT NULL UNIQUE)`,

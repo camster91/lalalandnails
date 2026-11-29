@@ -25,12 +25,24 @@ export async function deliverNext(db:D1Database,origin:string){
  else{
  const recipient=channel==='sms'?c.mobile:c.email;
  if(!recipient||!testRecipient(recipient))throw Error();
- const footer=msg.campaign?'\nLa La Land Nail Hub · '+(env.STUDIO_SENDER_ADDRESS||'')+'\nUnsubscribe: '+origin+'/unsubscribe?key='+encodeURIComponent(c.unsubscribe_key)+'&channel='+channel:'\n'+origin+'/client';
+ const footer=msg.campaign?'\nLa La Land Nail Hub · '+(env.STUDIO_SENDER_ADDRESS||'')+'\nBook a visit: '+origin+'/client?campaign='+encodeURIComponent(msg.campaign)+'\nUnsubscribe: '+origin+'/unsubscribe?key='+encodeURIComponent(c.unsubscribe_key)+'&channel='+channel:'\n'+origin+'/client';
  if(msg.campaign&&!env.STUDIO_SENDER_ADDRESS)throw Error();
  if(channel==='sms')providerId=await sendText(recipient,msg.body+footer,origin);
  else if(channel==='email'){
+ const inactive=await db.prepare('SELECT 1 FROM studio_email_bounces WHERE recipient=? AND inactive=1 LIMIT 1').bind(recipient.toLowerCase()).first();
+ if(inactive){await db.prepare("UPDATE client_messages SET status='suppressed' WHERE id=? AND status='sending'").bind(msg.id).run();return 'suppressed';}
+ if(env.POSTMARK_SERVER_TOKEN){
+   if(!env.STUDIO_REPLY_TO || (msg.campaign && !env.POSTMARK_BROADCAST_STREAM))throw Error('Email stream setup required');
+   const sent=await fetch('https://api.postmarkapp.com/email',{method:'POST',headers:{'Content-Type':'application/json','X-Postmark-Server-Token':env.POSTMARK_SERVER_TOKEN},body:JSON.stringify({
+     From:'requests@lalalandnails.ca',To:recipient,ReplyTo:env.STUDIO_REPLY_TO,Subject:msg.subject,TextBody:msg.body+footer,
+     MessageStream:msg.campaign?env.POSTMARK_BROADCAST_STREAM:'outbound',Metadata:{studio_message_id:String(msg.id)}
+   })});
+   if(!sent.ok)throw Error('Email rejected');
+   providerId=(await sent.json() as {MessageID:string}).MessageID;
+ }else{
  if(!env.BOOKING_EMAIL)throw Error();
  await env.BOOKING_EMAIL.send({from:'requests@lalalandnails.ca',to:recipient,subject:msg.subject,text:msg.body+footer});
+ }
  }else{
  if(!env.VAPID_PRIVATE_JWK||!env.VAPID_PUBLIC_KEY)throw Error();
  const devices=(await db.prepare('SELECT endpoint FROM push_devices d JOIN portal_sessions s ON d.session_digest=s.digest WHERE d.client_id=? AND s.expires>?').bind(msg.client_id,Date.now()).all<{endpoint:string}>()).results;

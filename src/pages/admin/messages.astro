@@ -3,7 +3,7 @@ import {privateHeaders,getStaffAccess,isSameOriginWrite} from '../../lib/auth';
 import {studioReady} from '../../lib/studio-db';
 import {getD1} from '../../lib/db';
 import {eligibleAudience} from '../../lib/communications';
-import {deliverNext} from '../../lib/studio-delivery';
+import {deliverNext,testRecipient} from '../../lib/studio-delivery';
 import {torontoInstant} from '../../lib/studio-validation';
 import {pilotEnabled} from '../../lib/portal-pilot';
 export const prerender=false;
@@ -23,6 +23,18 @@ if(Astro.request.method==='POST'){
  if(!subject||!body||subject.length>100||body.length>1200)throw Error('Enter a subject and message.');
  const due=torontoInstant(get('date'),get('time'));
  await db.prepare('INSERT INTO campaign_drafts(id,subject,body,channel,segment,due) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),subject,body,get('channel'),get('segment'),due).run();
+ }else if(action==='duplicate'){
+ const due=torontoInstant(get('date'),get('time'));
+ await db.prepare("INSERT INTO campaign_drafts(id,subject,body,channel,segment,due) SELECT ?,subject,body,channel,segment,? FROM campaign_drafts WHERE id=?").bind(crypto.randomUUID(),due,get('id')).run();
+ }else if(action==='test'){
+ const email=get('email').toLowerCase();
+ if(!testRecipient(email))throw Error('Use an approved pilot address.');
+ const result=await db.prepare(`INSERT INTO client_messages(event_key,client_id,subject,body,channel)
+ SELECT ?,i.client_id,'[Test] '||d.subject,d.body,d.channel FROM campaign_drafts d JOIN portal_identities i ON i.email=? WHERE d.id=? AND d.state='draft'`)
+ .bind('test:'+crypto.randomUUID(),email,get('id')).run();
+ if(!result.meta.changes)throw Error('Test account unavailable.');
+ }else if(action==='retry'){
+ await db.prepare("UPDATE client_messages SET status='queued' WHERE id=? AND status='failed' AND attempts<5 AND provider_id IS NULL").bind(get('id')).run();
  }else if(action==='schedule'){
  const c=await db.prepare("SELECT * FROM campaign_drafts WHERE id=? AND state='draft'").bind(get('id')).first<Campaign>();
  if(!c)throw Error('Draft unavailable.');
@@ -41,6 +53,7 @@ if(Astro.request.method==='POST'){
 }
 const campaigns=(await db.prepare('SELECT * FROM campaign_drafts ORDER BY rowid DESC LIMIT 50').all<Campaign>()).results;
 const counts=await Promise.all(campaigns.map(c=>db.prepare('SELECT COUNT(*) AS n'+eligibleAudience(c.channel,c.segment)).first<{n:number}>()));
+const bookings=(await db.prepare('SELECT campaign,COUNT(*) AS n FROM studio_campaign_bookings GROUP BY campaign').all<{campaign:string;n:number}>()).results;
 const messages=(await db.prepare('SELECT m.*,i.email FROM client_messages m JOIN portal_identities i USING(client_id) ORDER BY m.id DESC LIMIT 150').all<{id:number;subject:string;body:string;email:string;direction:string;status:string;channel:string}>()).results;
 ---
 <html lang="en-CA"><head><title>Messages · La La Land</title><meta name="viewport" content="width=device-width"/></head><body><main><a href="/admin">Studio workspace</a><h1>Messages and campaigns</h1>{error&&<p role="alert">{error}</p>}
@@ -49,7 +62,9 @@ const messages=(await db.prepare('SELECT m.*,i.email FROM client_messages m JOIN
 <label>Channel<select name="channel"><option value="email">Email</option><option value="sms">SMS</option></select></label>
 <label>Audience<select name="segment"><option value="all">All opted-in clients</option><option value="members">Active members</option><option value="returning">Completed a visit</option></select></label>
 <label>Send date in Toronto<input type="date" required name="date"/></label><label>Time<input type="time" required name="time"/></label><button>Save draft</button></form></details>
-{campaigns.map((c,i)=><article><h2>{c.subject}</h2><p>{c.body}</p><p>{c.channel} · {c.state} · {counts[i]?.n??0} eligible · {new Date(c.due).toLocaleString('en-CA',{timeZone:'America/Toronto'})}</p><form method="post"><input type="hidden" name="id" value={c.id}/>{c.state==='draft' && <button name="action" value="schedule">Schedule campaign</button>}{c.state!=='cancelled' && <button name="action" value="cancel">Cancel campaign</button>}</form></article>)}
+{campaigns.map((c,i)=><article><h2>{c.subject}</h2><p>{c.body}</p><p>{c.channel} · {c.state} · {counts[i]?.n??0} eligible · {bookings.find(b=>b.campaign===c.id)?.n??0} linked requests · {new Date(c.due).toLocaleString('en-CA',{timeZone:'America/Toronto'})}</p><details><summary>Reuse as a template</summary><form method="post"><input type="hidden" name="id" value={c.id}/><label>New send date<input type="date" name="date" required/></label><label>Toronto time<input type="time" name="time" required/></label><button name="action" value="duplicate">Create draft copy</button></form></details>
+{c.state==='draft' && <form method="post"><input type="hidden" name="id" value={c.id}/><label>Pilot account email<input name="email" type="email" required/></label><button name="action" value="test">Queue test message</button></form>}
+<form method="post"><input type="hidden" name="id" value={c.id}/>{c.state==='draft' && <button name="action" value="schedule">Schedule campaign</button>}{c.state!=='cancelled' && <button name="action" value="cancel">Cancel campaign</button>}</form></article>)}
 <h2>Delivery and replies</h2><form method="post"><button name="action" value="dispatch">Send next due pilot message</button></form>
-{messages.map(m=><article><strong>{m.subject}</strong><p>{m.email} · {m.channel} · {m.status}</p><p>{m.body}</p>{m.direction==='in' && <form method="post"><input type="hidden" name="id" value={m.id}/><label>Reply<textarea name="reply" maxlength="1200" required></textarea></label><button name="action" value="reply">Queue reply</button></form>}</article>)}</main></body></html>
+{messages.map(m=><article><strong>{m.subject}</strong><p>{m.email} · {m.channel} · {m.status}</p><p>{m.body}</p>{m.status==='failed' && <form method="post"><input type="hidden" name="id" value={m.id}/><button name="action" value="retry">Retry failed message</button></form>}{m.direction==='in' && <form method="post"><input type="hidden" name="id" value={m.id}/><label>Reply<textarea name="reply" maxlength="1200" required></textarea></label><button name="action" value="reply">Queue reply</button></form>}</article>)}</main></body></html>
 <style>body{background:#fff7f2;color:#401222;font:1rem/1.5 system-ui}main{max-width:48rem;margin:auto;padding:2rem}article{padding:1rem;border-bottom:1px solid #ba939d}label{display:block;margin:1rem 0}button{padding:.7rem 1rem;border-radius:2rem;background:#451222;color:white}input,textarea,select{font:inherit;display:block;max-width:100%}</style>

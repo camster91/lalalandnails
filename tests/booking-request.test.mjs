@@ -142,7 +142,7 @@ test('staff enrolment links a verified returning client and refuses a shared-add
 
 test('warranty survives a full calendar, enforces Toronto midnight and keeps one case per completed visit', async()=>{
  const {sql,db}=await setup();
- const {fileRepair,coveredVisits}=await import('../src/lib/repairs.ts');
+ const {fileRepair,coveredVisits,appendRepairUpdate,repairUpdates}=await import('../src/lib/repairs.ts');
  sql.exec("INSERT INTO studio_clients(id,version,created_at,name) VALUES('c',1,1,'Client'),('x',1,1,'Other')");
  sql.exec("INSERT INTO studio_services(id,version,name,category) VALUES('s',1,'Fill','Gel')");
  const visit=(id,date,status)=>{const start=Date.parse(date+'T14:00:00Z');
@@ -154,7 +154,14 @@ test('warranty survives a full calendar, enforces Toronto midnight and keeps one
  assert.equal(await fileRepair(db,'x','v','Thumb','Chip',last),false);
  assert.equal(await fileRepair(db,'c','cancel','Thumb','Chip',last),false);
  assert.equal(await fileRepair(db,'c','v','Thumb','Chip',last+1),false);
- assert.equal(await fileRepair(db,'c','v','Thumb','Chip',last),true);
+ assert.equal(await fileRepair(db,'c','v','Thumb','Chip',last,undefined,'Bianca'),true);
+ assert.equal(sql.prepare("SELECT actor FROM studio_activity WHERE action='repair.record-original-contact'").get().actor,'Bianca');
+ assert.equal(sql.prepare("SELECT submitted_at FROM studio_repairs WHERE appointment_id='v'").get().submitted_at,last);
+ const updateId=crypto.randomUUID();
+ assert.equal(await appendRepairUpdate(db,'x','v',updateId,'Other'),false);
+ for(let n=0;n<2;n++)assert.equal(await appendRepairUpdate(db,'c','v',updateId,'Additional photo',{bytes:new Uint8Array([1,2]).buffer,mime:'image/jpeg'}),true);
+ assert.equal((await repairUpdates(db,'x')).length,0);
+ const updates=await repairUpdates(db,'c');assert.equal(updates.length,1);assert.equal(updates[0].has_photo,1);
  assert.equal(await fileRepair(db,'c','v','Duplicate','Duplicate',last+1),true);
  assert.equal(sql.prepare('SELECT description FROM studio_repairs').get().description,'Chip');
  assert.equal((await coveredVisits(db,'x')).length,0);
@@ -231,5 +238,32 @@ test('marketing consent is separate from sign-in and preserves withdrawals',asyn
  assert.ok(await saveContact(db,'a','email',true,false));assert.equal(audience(),1);
  assert.ok(await saveContact(db,'a','email',false,false));assert.equal(audience(),0);
  assert.equal(sql.prepare('SELECT count(*) n FROM consent_history').get().n,2);
+ sql.close();
+});
+
+test('email webhook retries preserve one inbound message and one correlated hard bounce',async()=>{
+ const {db,sql}=await setup();
+ const {ingestEmailEvent}=await import('../src/lib/email-events.ts');
+ sql.exec("INSERT INTO studio_clients(id,version,created_at,name) VALUES('a',1,1,'Example');INSERT INTO portal_identities VALUES('client@example.test','a');INSERT INTO client_messages(event_key,client_id,subject,body,status) VALUES('test','a','Reminder','Reminder','sending')");
+ const event={MessageID:'inbound',Subject:'Re: Visit',FromFull:{Email:'Client@example.test'},TextBody:'Thank you'};
+ for(let n=0;n<2;n++)await ingestEmailEvent(db,'inbound',event);
+ assert.equal(sql.prepare("SELECT count(*) n FROM client_messages WHERE direction='in'").get().n,1);
+ const bounce={MessageID:'mail',ID:123,Email:'other@example.test',Inactive:true,Metadata:{studio_message_id:'1'}};
+ await ingestEmailEvent(db,'bounce',bounce);
+ assert.equal(sql.prepare('SELECT count(*) n FROM studio_email_bounces').get().n,0);
+ bounce.Email='client@example.test';
+ for(let n=0;n<2;n++)await ingestEmailEvent(db,'bounce',bounce);
+ assert.equal(sql.prepare('SELECT count(*) n FROM studio_email_bounces').get().n,1);
+ assert.equal(sql.prepare('SELECT status FROM client_messages WHERE id=1').get().status,'bounced');
+ sql.close();
+});
+
+test('sign out everywhere revokes the client’s sessions and push devices together',async()=>{
+ const {sql,db}=await setup();
+ const {revokeClientSessions}=await import('../src/lib/portal-identity.ts');
+ sql.exec("INSERT INTO studio_clients(id,version,created_at,name) VALUES('a',1,1,'A'),('b',1,1,'B'); INSERT INTO portal_sessions VALUES('one','a',99),('two','a',99),('other','b',99);INSERT INTO push_devices VALUES('first-device','a','one'),('second-device','a','two'),('other-device','b','other')");
+ await revokeClientSessions(db,'a');
+ assert.deepEqual(sql.prepare('SELECT digest FROM portal_sessions').all().map(r=>r.digest),['other']);
+ assert.deepEqual(sql.prepare('SELECT endpoint FROM push_devices').all().map(r=>r.endpoint),['other-device']);
  sql.close();
 });

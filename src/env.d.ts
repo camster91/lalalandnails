@@ -3,6 +3,10 @@
 declare namespace Cloudflare {
   interface Env {
     DB: D1Database;
+    POSTMARK_SERVER_TOKEN?: string;
+    STUDIO_REPLY_TO?: string;
+    STUDIO_EMAIL_WEBHOOK_SECRET?: string;
+    POSTMARK_BROADCAST_STREAM?: string;
     PORTAL_DISPATCH_ENABLED?: string;
     PORTAL_TEST_RECIPIENTS?: string;
     TWILIO_ACCOUNT_SID?: string;
