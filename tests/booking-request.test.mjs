@@ -184,3 +184,52 @@ test('one approved repair books on a regular appointment day and overlapping cha
  assert.equal(sql.prepare("SELECT status FROM studio_appointments WHERE id='regular'").get().status,'confirmed');
  sql.close();
 });
+
+test('membership hold blocks public booking, preserves queue order and skips one occurrence',async()=>{
+ const {db,sql}=await setup();
+ const {joinList,inviteMember,confirmMemberVisit,moveMemberVisit}=await import('../src/lib/membership.ts');
+ const {monthAvailability}=await import('../src/lib/booking-availability.ts');
+ sql.exec("INSERT INTO studio_clients(id,version,created_at,name) VALUES('member',1,1,'Fixture'),('next',1,1,'Second')");
+ sql.exec("INSERT INTO studio_services(id,version,name,category,price_cents,duration,active) VALUES('fill',1,'Fill','Gel',7500,90,1)");
+ await joinList(db,'member','Tuesday');
+ const original=sql.prepare('SELECT joined FROM studio_memberships').get().joined;
+ await joinList(db,'member','Weekday mornings');
+ assert.equal(sql.prepare('SELECT joined FROM studio_memberships').get().joined,original);
+ await joinList(db,'next','Morning');
+ const start=new Date();start.setUTCDate(start.getUTCDate()+10);
+ while([0,6].includes(start.getUTCDay()))start.setUTCDate(start.getUTCDate()+1);
+ const date=start.toISOString().slice(0,10);
+ assert.ok(await inviteMember(db,'member',date,'10:00','fill'));
+ assert.equal(await inviteMember(db,'next',date,'11:00','fill'),false);
+ const capacity=await monthAvailability(db,date.slice(0,7));
+ assert.deepEqual(capacity.days.find(d=>d.date===date).times,[]);
+ sql.exec("UPDATE studio_memberships SET state='active' WHERE client_id='member'");
+ assert.ok(await confirmMemberVisit(db,'member',date));
+ start.setUTCDate(start.getUTCDate()+21);
+ const skip=start.toISOString().slice(0,10);
+ sql.prepare("INSERT INTO membership_skips VALUES('member',?)").run(skip);
+ assert.equal(await confirmMemberVisit(db,'member',skip),false);
+ start.setUTCDate(start.getUTCDate()+21);
+ assert.ok(await confirmMemberVisit(db,'member',start.toISOString().slice(0,10)));
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM studio_appointments").get().n,2);
+ const replacement=new Date(date+'T12:00Z');do{replacement.setUTCDate(replacement.getUTCDate()+1)}while([0,6].includes(replacement.getUTCDay()));
+ const visit=sql.prepare('SELECT id FROM studio_appointments WHERE local_date=?').get(date);
+ assert.ok(await moveMemberVisit(db,'member',visit.id,replacement.toISOString().slice(0,10),'11:00'));
+ assert.equal(sql.prepare('SELECT first_day FROM studio_memberships WHERE client_id=?').get('member').first_day,date);
+ assert.equal(sql.prepare('SELECT count(*) n FROM membership_priority WHERE day=?').get(date).n,0);
+
+ sql.close();
+});
+
+test('marketing consent is separate from sign-in and preserves withdrawals',async()=>{
+ const {sql,db}=await setup();
+ const {saveContact,eligibleAudience}=await import('../src/lib/communications.ts');
+ sql.exec("INSERT INTO studio_clients(id,version,created_at,name) VALUES('a',1,1,'Fixture'); INSERT INTO portal_identities VALUES('fictional@example.test','a')");
+ const audience=()=>sql.prepare('SELECT count(*) n'+eligibleAudience('email','all')).get().n;
+ assert.equal(audience(),0);
+ assert.equal(await saveContact(db,'a','sms',false,true),false);
+ assert.ok(await saveContact(db,'a','email',true,false));assert.equal(audience(),1);
+ assert.ok(await saveContact(db,'a','email',false,false));assert.equal(audience(),0);
+ assert.equal(sql.prepare('SELECT count(*) n FROM consent_history').get().n,2);
+ sql.close();
+});

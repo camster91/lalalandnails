@@ -3,6 +3,7 @@ import {torontoInstant} from './studio-validation.ts';
 import {torontoDate} from './crm.ts';
 
 export const membershipSchema=[
+ `CREATE TABLE IF NOT EXISTS membership_confirmations(appointment_id TEXT PRIMARY KEY REFERENCES studio_appointments(id))`,
  `CREATE TABLE IF NOT EXISTS studio_memberships(client_id TEXT PRIMARY KEY REFERENCES studio_clients(id),
  joined INTEGER NOT NULL,preferences TEXT NOT NULL DEFAULT '',state TEXT NOT NULL DEFAULT 'waiting'
  CHECK(state IN ('waiting','invited','active','paused')),first_day TEXT,slot_time TEXT,service_id TEXT REFERENCES studio_services(id),
@@ -50,9 +51,31 @@ export async function confirmMemberVisit(db:D1Database,client:string,day:string)
  if(!m)return false;
  const start=torontoInstant(day,m.slot_time);
  if(start<=Date.now()||day<torontoDate())return false;
- const result=await db.prepare(`INSERT INTO studio_appointments(id,version,client_id,service_id,local_date,start_at,end_at,blocked_until,service_name,price_cents,status)
+ const appointmentId=crypto.randomUUID();
+ const result=await db.batch([db.prepare(`INSERT INTO studio_appointments(id,version,client_id,service_id,local_date,start_at,end_at,blocked_until,service_name,price_cents,status)
  SELECT ?,1,m.client_id,m.service_id,?,?,?,?,s.name,m.price_cents,'confirmed' FROM studio_memberships m JOIN studio_services s ON s.id=m.service_id
  JOIN membership_priority p ON p.client_id=m.client_id WHERE m.client_id=? AND m.state='active' AND p.day=? AND p.slot_time=?`)
- .bind(crypto.randomUUID(),day,start,start+m.duration*60000,start+(m.duration+m.buffer)*60000,client,day,m.slot_time).run();
- return !!result.meta.changes;
+ .bind(appointmentId,day,start,start+m.duration*60000,start+(m.duration+m.buffer)*60000,client,day,m.slot_time),
+ db.prepare('INSERT INTO membership_confirmations SELECT id FROM studio_appointments WHERE id=?').bind(appointmentId)]);
+ return !!result[0].meta.changes;
+}
+
+// Move one confirmed visit. The original date is released while the series anchor stays fixed.
+export async function moveMemberVisit(db:D1Database,client:string,id:string,day:string,time:string){
+ const {requestWindow}=await import('./booking-availability.ts');
+ const w=requestWindow(day,time);
+ const a=await db.prepare(`SELECT a.local_date,a.start_at,a.end_at,a.blocked_until,a.version
+ FROM studio_appointments a JOIN studio_memberships m ON m.client_id=a.client_id
+ JOIN membership_confirmations f ON f.appointment_id=a.id
+ WHERE a.id=? AND a.client_id=? AND a.status='confirmed' AND a.start_at>? AND m.state='active'`)
+ .bind(id,client,Date.now()+86400000).first<{local_date:string;start_at:number;end_at:number;blocked_until:number;version:number}>();
+ if(!a||a.local_date===day)return false;
+ const result=await db.batch([
+ db.prepare(`UPDATE studio_appointments SET local_date=?,start_at=?,end_at=?,blocked_until=?,version=version+1
+ WHERE id=? AND client_id=? AND version=? AND status='confirmed'
+ AND NOT EXISTS(SELECT 1 FROM membership_priority WHERE day=?)`)
+ .bind(day,w.start,w.start+a.end_at-a.start_at,w.start+a.blocked_until-a.start_at,id,client,a.version,day),
+ db.prepare('INSERT OR IGNORE INTO membership_skips(client_id,day) SELECT ?,? WHERE changes()>0').bind(client,a.local_date),
+ ]);
+ return !!result[0].meta.changes;
 }

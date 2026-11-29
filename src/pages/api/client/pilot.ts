@@ -1,6 +1,6 @@
 import {saveContact} from '../../../lib/communications';
 import {sendText,supportedPush,testRecipient} from '../../../lib/studio-delivery';
-import {joinList,confirmMemberVisit} from '../../../lib/membership';
+import {joinList,confirmMemberVisit,moveMemberVisit} from '../../../lib/membership';
 import {inspirationLimits,validateInspirationImage} from '../../../lib/booking-options';
 import {bookRepairSlot} from '../../../lib/repair-slots';
 import {fileRepair} from '../../../lib/repairs';
@@ -86,6 +86,10 @@ export const POST:APIRoute=async ({request,url,cookies})=>{
     if(action==='accept-invite'){
       const r=await db.prepare("UPDATE studio_memberships SET state='active' WHERE client_id=? AND state='invited' AND invite_until>?").bind(client,Date.now()).run();
       return r.meta.changes?reply({ok:true}):reply({error:'This invitation has expired.'},409);
+    }
+    if(action==='move-member-visit'){
+      try{if(await moveMemberVisit(db,client,read('id'),read('day'),read('time')))return reply({ok:true});}catch{}
+      return reply({error:'Choose an available weekday. For changes within 24 hours, contact Bianca.'},409);
     }
     if(action==='member-visit'){
       if(read('choice')==='skip'){
