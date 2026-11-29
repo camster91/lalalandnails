@@ -122,6 +122,8 @@ export function startBooking() {
       if(result.errors) {if(response.status===409)await calendar.refresh();showErrors(result.errors);return;}
       if(!response.ok || !result.ok) throw Error(result.message || 'The request could not be sent. Please try again shortly.');
       trackSaved(response.status, result);
+      const installLink=form.querySelector<HTMLElement>("[data-portal-invite]");
+      if(installLink)installLink.hidden=false;
       form.reset();calendar.reset();steps.reset();sourceInput.value=rememberVisitSource();started=false;
       status.textContent=result.message || 'Your request has been received.';
       status.tabIndex=-1;status.focus();

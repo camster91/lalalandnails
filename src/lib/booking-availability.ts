@@ -38,7 +38,7 @@ export async function monthAvailability(db: D1Database,month: string,now=Date.no
   const [appointments,blocks,requests]=await Promise.all([
     db.prepare("SELECT start_at,blocked_until FROM studio_appointments WHERE status!='cancelled' AND start_at<? AND blocked_until>?").bind(to.getTime()+86400000,from).all<{start_at:number;blocked_until:number}>(),
     db.prepare('SELECT start_at,end_at FROM studio_blocks WHERE archived_at IS NULL AND start_at<?1 AND end_at>?2 UNION ALL SELECT start_at,end_at FROM studio_repair_slots WHERE start_at<?1 AND end_at>?2').bind(to.getTime()+86400000,from).all<{start_at:number;end_at:number}>(),
-    db.prepare(`SELECT preferred_date FROM booking_requests WHERE ${held} AND preferred_date LIKE ?`).bind(month+'-%').all<{preferred_date:string}>(),
+    db.prepare(`SELECT preferred_date FROM booking_requests WHERE ${held} AND preferred_date LIKE ?1 UNION ALL SELECT day FROM membership_priority WHERE day LIKE ?1`).bind(month+'-%').all<{preferred_date:string}>(),
   ]);
   const days=[];
   for(let d=1;d<=31;d++){

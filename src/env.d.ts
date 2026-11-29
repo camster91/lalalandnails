@@ -3,6 +3,13 @@
 declare namespace Cloudflare {
   interface Env {
     DB: D1Database;
+    PORTAL_TEST_RECIPIENTS?: string;
+    TWILIO_ACCOUNT_SID?: string;
+    TWILIO_AUTH_TOKEN?: string;
+    TWILIO_FROM?: string;
+    VAPID_PUBLIC_KEY?: string;
+    VAPID_PRIVATE_JWK?: string;
+    STUDIO_SENDER_ADDRESS?: string;
     PORTAL_PILOT_SECRET?: string;
     PORTAL_PILOT_ORIGIN?: string;
     BOOKING_EMAIL?: SendEmail;

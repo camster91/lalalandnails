@@ -1,0 +1,17 @@
+---
+import {getD1} from '../lib/db';
+const {client}=Astro.props as {client:string};
+const db=getD1(),now=Date.now();
+const m=await db.prepare('SELECT m.*,s.name AS service FROM studio_memberships m LEFT JOIN studio_services s ON s.id=m.service_id WHERE client_id=?').bind(client).first<{state:string;first_day:string;slot_time:string;service:string;price_cents:number;invite_until:number;preferences:string}>();
+const days=(await db.prepare(`SELECT day FROM membership_priority p WHERE client_id=? AND NOT EXISTS(SELECT 1 FROM studio_appointments a WHERE a.local_date=p.day AND a.status!='cancelled') ORDER BY day`).bind(client).all<{day:string}>()).results;
+const waiting=!m || m.state==='waiting' || (m.state==='invited' && m.invite_until<=now);
+---
+<section id="membership"><h2>Three-week maintenance</h2>
+{waiting ? <><p>{m?'You’re on the waitlist. Bianca will invite you when a recurring time fits.':'Join the waitlist for a standing weekday appointment every three weeks.'}</p>
+<form data-action="join-list"><label>Preferred days and times<input name="preferences" maxlength="180" value={m?.preferences}/></label><button>{m?'Update preferences':'Join the waitlist'}</button></form></>:
+m.state==='paused'?<p>Your membership is paused. Your confirmed appointments are below.</p>:
+<><p>{m.service} · {(m.price_cents/100).toLocaleString('en-CA',{style:'currency',currency:'CAD'})} per visit. Every 21 days from {m.first_day} at {m.slot_time} Toronto time.</p>
+{m.state==='invited'?<><p>Accept by {new Date(m.invite_until).toLocaleString('en-CA',{timeZone:'America/Toronto'})}. The regular $30 deposit and 24-hour cancellation policy apply.</p><form data-action="accept-invite"><button>Accept membership</button></form><form data-action="leave-list"><button>Decline invitation</button></form></>:
+<><p>Confirm each visit by noon UTC two days before the appointment. Skipping a date preserves your next priority date.</p>{days.map(d=><form data-action="member-visit"><input type="hidden" name="day" value={d.day}/><label>{d.day} <select name="choice"><option value="confirm">Confirm visit</option><option value="skip">Skip this date</option></select></label><button>Save choice</button></form>)}</>}</>}
+{waiting && m && <form data-action="leave-list"><button>Leave waitlist</button></form>}</section>
+<style>section{margin-block:2rem}input,select,button{font:inherit;padding:.65rem;border-radius:.5rem}label{display:block;margin-bottom:.5rem}button{background:#451222;color:white;border:0}form{margin:.75rem 0}</style>

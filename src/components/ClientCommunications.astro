@@ -1,0 +1,32 @@
+---
+import {env} from 'cloudflare:workers';
+import {getD1} from '../lib/db';
+import {consentText} from '../lib/communications';
+const {client}=Astro.props as {client:string};const db=getD1();
+const c=await db.prepare('SELECT * FROM client_contact WHERE client_id=?').bind(client).first<{mobile:string|null;channel:string;email_marketing:number;sms_marketing:number}>();
+const sms=!!(env.TWILIO_ACCOUNT_SID&&env.TWILIO_AUTH_TOKEN&&env.TWILIO_FROM);
+---
+<details><summary>Contact and notification preferences</summary>
+{sms && <><p>{c?.mobile?'Verified mobile: '+c.mobile:'Verify your mobile for text reminders and sign-in.'}</p>
+<form data-action="mobile-start"><label>Mobile number including +1<input name="mobile" type="tel" required/></label><button>Text verification code</button></form>
+<form data-action="mobile-confirm" hidden><input type="hidden" name="mobile"/><input type="hidden" name="challenge"/><label>Verification code<input name="code" inputmode="numeric" autocomplete="one-time-code" required/></label><button>Verify mobile</button></form></>}
+{env.VAPID_PUBLIC_KEY && <button type="button" id="enable-push" data-key={env.VAPID_PUBLIC_KEY}>Enable appointment notifications on this device</button>}
+<form data-action="preferences"><label>Appointment updates<select name="channel"><option value="email" selected={!c||c.channel==='email'}>Email</option>
+{c?.mobile && <option value="sms" selected={c.channel==='sms'}>Text</option>}{env.VAPID_PUBLIC_KEY && <option value="push" selected={c?.channel==='push'}>App notification</option>}</select></label>
+<p>{consentText}</p><label><input type="checkbox" name="emailOffers" checked={!!c?.email_marketing}/> Email offers</label>
+{c?.mobile && <label><input type="checkbox" name="smsOffers" checked={!!c.sms_marketing}/> Text offers</label>}<button>Save preferences</button></form></details>
+<script>
+document.querySelector<HTMLButtonElement>('#enable-push')?.addEventListener('click',async e=>{
+ const status=document.querySelector<HTMLElement>('#notice')!;
+ try{
+ if(!('PushManager' in window)||await Notification.requestPermission()!=='granted')throw Error('Device notifications are unavailable or disabled.');
+ const reg=await navigator.serviceWorker.ready, key=(e.currentTarget as HTMLButtonElement)?.dataset.key;
+ const source=document.querySelector<HTMLButtonElement>('#enable-push')!.dataset.key!;
+ const bytes=Uint8Array.from(atob((key||source).replace(/-/g,'+').replace(/_/g,'/')),x=>x.charCodeAt(0));
+ const sub=await reg.pushManager.getSubscription()||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
+ const body=new URLSearchParams({action:'push-device',endpoint:sub.endpoint});
+ if(!(await fetch('/api/client/pilot',{method:'POST',body})).ok)throw Error('Could not register this device.');
+ status.textContent='Device registered. Choose app notification and save your preference.';
+ }catch(err){status.textContent=err instanceof Error?err.message:'Could not enable notifications.';}
+});
+</script>

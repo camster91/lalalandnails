@@ -21,6 +21,7 @@ import { pricingDraft } from '../data/pricing';
     </figure>
   </div>
 
+  {pilotEnabled(Astro.url) && <p><a href="/client?waitlist=1">Join the three-week maintenance waitlist</a></p>}
   <div class="booking-form-home" data-booking-home>
   <form class="booking-form" data-booking-form action="/api/bookings" method="post" enctype="multipart/form-data" novalidate>
     <input type="hidden" name="leadSource" value="unknown" />
@@ -106,6 +107,7 @@ import { pricingDraft } from '../data/pricing';
     <p class="field-hint">Read our <a href="/privacy">privacy notice</a>.</p>
     {siteConfig.contact && <p class="field-hint">Prefer to contact us directly? <a href={siteConfig.contact.href}>{siteConfig.contact.label}</a></p>}
     </fieldset>
+    {pilotEnabled(Astro.url) && <a href="/client?install=1" hidden data-portal-invite>Open or install your La La Land app</a>}
     <p class="booking-form__status" data-booking-status role="status" aria-live="polite"></p>
   </form>
   </div>

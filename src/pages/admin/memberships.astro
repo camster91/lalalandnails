@@ -1,0 +1,32 @@
+---
+import {getStaffAccess,isSameOriginWrite,privateHeaders} from '../../lib/auth';
+import {pilotEnabled} from '../../lib/portal-pilot';
+import {studioReady} from '../../lib/studio-db';
+import {getD1} from '../../lib/db';
+import {inviteMember} from '../../lib/membership';
+import {bookingTimes} from '../../lib/booking-policy';
+export const prerender=false;
+if(!pilotEnabled(Astro.url))return new Response(null,{status:404});
+Object.entries(privateHeaders).forEach(([k,v])=>Astro.response.headers.set(k,v));
+if(!(await getStaffAccess(Astro.request)).user)return new Response('Staff sign-in required',{status:401,headers:privateHeaders});
+await studioReady();
+const db=getD1();let error='';
+if(Astro.request.method==='POST'){
+ if(!isSameOriginWrite(Astro.request))return new Response(null,{status:403});
+ const f=await Astro.request.formData(),get=(k:string)=>String(f.get(k)??'');
+ try{
+ const saved=get('action')==='pause'?(await db.prepare("UPDATE studio_memberships SET state='paused' WHERE client_id=? AND state IN ('active','invited')").bind(get('client')).run()).meta.changes:
+ await inviteMember(db,get('client'),get('date'),get('time'),get('service'));
+ if(saved)return Astro.redirect('/admin/memberships',303);
+ }catch{}
+ error='The series could not be saved. Check the service, weekday and remaining capacity.';
+}
+const members=(await db.prepare('SELECT m.*,i.email FROM studio_memberships m JOIN portal_identities i USING(client_id) ORDER BY joined').all<{client_id:string;email:string;state:string;preferences:string;first_day:string;slot_time:string;invite_until:number}>()).results;
+const services=(await db.prepare('SELECT id,name FROM studio_services WHERE active=1 AND archived_at IS NULL AND duration+buffer<=120 ORDER BY name').all<{id:string;name:string}>()).results;
+---
+<html lang="en-CA"><head><meta name="viewport" content="width=device-width"/><title>Memberships · La La Land</title></head><body><main><a href="/admin">Studio workspace</a><h1>Three-week memberships</h1>{error && <p role="alert">{error}</p>}
+{!members.length && <p>The waitlist is empty.</p>}
+{members.map(m=><article><h2>{m.email}</h2><p>{m.state} · {m.preferences}</p><form method="post"><input type="hidden" name="client" value={m.client_id}/>
+{m.state==='active'||(m.state==='invited' && m.invite_until>Date.now())?<><p>Every 21 days from {m.first_day} at {m.slot_time}</p><button name="action" value="pause">Pause priority access</button></>:
+<><label>First date <input type="date" name="date" required/></label><label>Toronto time <select name="time">{bookingTimes.map(t=><option>{t}</option>)}</select></label><label>Service <select name="service" required>{services.map(s=><option value={s.id}>{s.name}</option>)}</select></label><button>Invite to series</button></>}</form></article>)}</main></body></html>
+<style>body{background:#fff7f2;color:#401222;font:1rem/1.5 system-ui}main{max-width:48rem;margin:auto;padding:2rem}article{padding:1rem;border-bottom:1px solid #ba939d}label{display:block;margin:1rem 0}button{padding:.7rem 1rem;border-radius:2rem;background:#451222;color:white}</style>

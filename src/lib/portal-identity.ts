@@ -32,7 +32,7 @@ export async function redeem(db:D1Database,id:string,proof:string,secret:string,
   const hash=await digest(secret+id+proof);
   const result=await db.batch<{email:string}>([
     db.prepare('UPDATE portal_challenges SET attempts=attempts+1 WHERE id=? AND attempts<6').bind(id),
-    db.prepare('DELETE FROM portal_challenges WHERE id=? AND expires>? AND attempts<=5 AND (code_hash=? OR link_hash=?) RETURNING email').bind(id,now,hash,hash),
+    db.prepare("DELETE FROM portal_challenges WHERE email NOT LIKE 'bind:%' AND id=? AND expires>? AND attempts<=5 AND (code_hash=? OR link_hash=?) RETURNING email").bind(id,now,hash,hash),
   ]);
   const email=result[1].results[0]?.email;
   if(!email)return null;

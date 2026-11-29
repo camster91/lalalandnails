@@ -1,0 +1,20 @@
+---
+import {getD1} from '../lib/db';
+import {studioReady} from '../lib/studio-db';
+import {pilotEnabled} from '../lib/portal-pilot';
+import {privateHeaders,isSameOriginWrite} from '../lib/auth';
+export const prerender=false;
+if(!pilotEnabled(Astro.url))return new Response(null,{status:404});
+Object.entries(privateHeaders).forEach(([k,v])=>Astro.response.headers.set(k,v));
+const key=Astro.url.searchParams.get('key'),channel=Astro.url.searchParams.get('channel');
+if(!key||!['email','sms'].includes(channel??''))return new Response('Invalid link',{status:400,headers:privateHeaders});
+let saved=false;
+if(Astro.request.method==='POST'){
+ if(!isSameOriginWrite(Astro.request))return new Response(null,{status:403});
+ await studioReady();const db=getD1();
+ await db.batch([db.prepare('UPDATE client_contact SET '+(channel==='sms'?'sms_marketing':'email_marketing')+'=0 WHERE unsubscribe_key=?').bind(key),
+ db.prepare("INSERT INTO consent_history(client_id,recorded_at,email_marketing,sms_marketing,source,wording) SELECT client_id,?,email_marketing,sms_marketing,'unsubscribe',? FROM client_contact WHERE unsubscribe_key=?").bind(Date.now(),channel+' withdrawn',key)]);
+ saved=true;
+}
+---
+<html lang="en-CA"><head><meta name="viewport" content="width=device-width"/><title>Unsubscribe · La La Land</title></head><body><main><h1>La La Land Nail Hub</h1>{saved?<p>Your unsubscribe request has been processed.</p>:<form method="post"><button>Unsubscribe from {channel} offers</button></form>}</main></body></html>

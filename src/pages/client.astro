@@ -1,4 +1,7 @@
 ---
+import ClientCommunications from '../components/ClientCommunications.astro';
+import {env} from 'cloudflare:workers';
+import ClientMembership from '../components/ClientMembership.astro';
 import {coveredVisits} from '../lib/repairs';
 import {torontoDate} from '../lib/crm';
 import {privateHeaders} from '../lib/auth';
@@ -13,6 +16,7 @@ for(const [key,value] of Object.entries(privateHeaders))Astro.response.headers.s
 await studioReady();
 const db=getD1();
 const client=await sessionClient(db,Astro.cookies.get(sessionCookie)?.value??'');
+const upcoming=client?(await db.prepare("SELECT local_date,service_name,start_at FROM studio_appointments WHERE client_id=? AND status='confirmed' AND end_at>? ORDER BY start_at LIMIT 30").bind(client,Date.now()).all<{start_at:number;service_name:string}>()).results:[];
 const warranties=client?await coveredVisits(db,client):[];
 const today=torontoDate();
 const isCovered=(visit:{local_date:string;deadline:string})=>today>=visit.local_date && today<=visit.deadline;
@@ -22,14 +26,18 @@ const status=client?await clientWaiverStatus(db,client):null;
 const receipt=client && status==='signed'?await db.prepare('SELECT signer,wording FROM client_waivers WHERE client_id=?').bind(client).first<{signer:string;wording:string}>():null;
 const visits=client?await db.prepare('SELECT r.preferred_date,r.preferred_time,r.status FROM portal_requests p JOIN booking_requests r ON r.id=p.request_id WHERE p.client_id=? ORDER BY r.created_at DESC LIMIT 20').bind(client).all<{preferred_date:string;preferred_time:string;status:string}>():null;
 ---
-<!doctype html><html lang="en-CA"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>Your visits · La La Land</title></head>
+<!doctype html><html lang="en-CA"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="manifest" href="/client-app/manifest.webmanifest"/><link rel="apple-touch-icon" href="/client-app/icon-192.png"/><meta name="theme-color" content="#380909"/><title>Your visits · La La Land</title></head>
 <body><main><img src="/brand/nail-hub-lockup.webp" alt="La La Land Nail Hub" width="110"/><h1>Your visits</h1>
 {!client ? <>
+{Astro.url.searchParams.has("waitlist") && <p>Verify your email to join the three-week maintenance waitlist.</p>}
 <form data-action="start"><label>Email address<input type="email" name="email" autocomplete="email" required/></label><button>Email my sign-in code</button></form>
+{env.TWILIO_FROM && <form data-action="start"><input type="hidden" name="method" value="sms"/><label>Verified mobile number<input name="email" type="tel" placeholder="+1" required/></label><button>Text my sign-in code</button></form>}
 <form data-action="verify" hidden><input type="hidden" name="id"/><label data-code>Sign-in code<input name="proof" autocomplete="one-time-code" inputmode="numeric" required/></label><label><input type="checkbox" name="trusted"/> Keep me signed in on this device for 90 days</label><button>Confirm sign-in</button></form>
 </> : <>
 {status==='required'? <form data-action="sign"><h2>First-visit waiver</h2><p>{pilotWaiver.wording}</p><input type="hidden" name="version" value={pilotWaiver.version}/><label>Full name<input name="name" autocomplete="name" minlength="2" maxlength="100" required/></label><label><input type="checkbox" name="agree" required/> I have read and agree to this wording.</label><button>Sign and continue</button></form> :
 <><a class="button" href="/#booking">Request an appointment</a>{receipt && <details><summary>Your signed waiver</summary><p>{receipt.wording}</p><p>Signed by {receipt.signer}</p></details>}</>}
+{client && <ClientMembership client={client}/>}
+{upcoming.length>0 && <section><h2>Confirmed appointments</h2>{upcoming.map(a=><p>{a.service_name} · {formatSlot(a.start_at)}</p>)}</section>}
 {visits?.results.length ? <section><h2>Your requests</h2>{visits.results.map(v=><p>{v.preferred_date} · {v.preferred_time} Toronto time · {v.status}</p>)}</section>:null}
 {warranties.length>0 && <section><h2>Past visits</h2>{warranties.map(v=><article>
 <h3>{v.service_name}</h3><p>{v.local_date} · Warranty through {v.deadline} at 11:59 p.m. Toronto time</p>
@@ -44,7 +52,8 @@ isCovered(v) && <details><summary>Request a fix</summary>
 {v.status==='approved' && !v.repair_start && (slots.length?<form data-action="book-repair">
 <input type="hidden" name="appointment" value={v.id}/><label>Repair time<select name="day" required><option value="">Choose a time</option>{slots.map(s=><option value={s.day}>{formatSlot(s.start_at)}</option>)}</select></label>
 <button>Book repair</button></form>:<p>Bianca will follow up when a repair time opens.</p>)}</article>)}</section>}
-<form data-action="logout"><button>Sign out</button></form></>}
+<ClientCommunications client={client}/><form data-action="logout"><button>Sign out</button></form></>}
+{Astro.url.searchParams.has('install') && <aside id="install"><h2>Keep La La Land on your home screen</h2><button type="button" id="install-button" hidden>Install app</button><p id="install-tip">Open your browser menu and choose Install app or Add to Home Screen. On iPhone, use the Share menu.</p><button type="button" id="dismiss-install">Maybe later</button></aside>}
 <p role="status" id="notice"></p></main></body></html>
 <style>
 :global(body){margin:0;background:#fff6ef;color:#390e1a;font:1rem/1.55 system-ui}
@@ -53,6 +62,17 @@ img{padding:.6rem;background:#380909;border-radius:.7rem}h1,h2{font-family:Georg
 button,.button{display:inline-block;border:0;border-radius:2rem;padding:.8rem 1.3rem;background:#451222;color:white;font:inherit;text-decoration:none;cursor:pointer}button:disabled{opacity:.6} :focus-visible{outline:3px solid #99556e;outline-offset:3px}
 </style>
 <script>
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/client-app-sw.js').catch(()=>{});
+const install=document.querySelector<HTMLElement>('#install');
+if(install){
+  if(matchMedia('(display-mode: standalone)').matches || localStorage.getItem('lala-install-dismissed'))install.hidden=true;
+  window.addEventListener('beforeinstallprompt',e=>{
+    e.preventDefault();
+    const btn=document.querySelector<HTMLButtonElement>('#install-button')!;
+    btn.hidden=false;btn.onclick=()=>{void (e as Event & {prompt():Promise<void>}).prompt();};
+  });
+  document.querySelector('#dismiss-install')?.addEventListener('click',()=>{install.hidden=true;localStorage.setItem('lala-install-dismissed','1');});
+}
 const verify=document.querySelector<HTMLFormElement>('[data-action=verify]');
 const notice=document.querySelector<HTMLElement>('#notice')!;
 function showVerify(id:string,proof=''){
@@ -81,9 +101,14 @@ document.querySelectorAll<HTMLFormElement>('form[data-action]').forEach(form=>fo
   button.disabled=true;
   try{
     const response=await fetch('/api/client/pilot',{method:'POST',body:data});
-    const result=await response.json() as {id?:string;error?:string};
+    const result=await response.json() as {id?:string;error?:string;mobileChallenge?:string};
     if(!response.ok)throw Error(result.error||'Please try again.');
-    if(result.id){showVerify(result.id);notice.textContent='Check your email for a code or sign-in link.';}
+    if(result.mobileChallenge){
+      const confirm=document.querySelector<HTMLFormElement>('[data-action=mobile-confirm]')!;
+      confirm.hidden=false;(confirm.elements.namedItem('challenge') as HTMLInputElement).value=result.mobileChallenge;
+      (confirm.elements.namedItem('mobile') as HTMLInputElement).value=String(data.get('mobile'));
+      (confirm.elements.namedItem('code') as HTMLInputElement).focus();notice.textContent='Enter the code sent to your mobile.';
+    }else if(result.id){showVerify(result.id);notice.textContent=data.get('method')==='sms'?'Check your texts for a code.':'Check your email for a code or sign-in link.';}
     else location.reload();
   }catch(e){notice.textContent=e instanceof Error?e.message:'Please try again.';}
   finally{button.disabled=false;}

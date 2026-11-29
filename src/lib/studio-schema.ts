@@ -1,3 +1,5 @@
+import {communicationsSchema} from './communications.ts';
+import {membershipSchema,membershipCapacity} from './membership.ts';
 import {repairSlotTable,repairCapacity} from './repair-slots.ts';
 import {repairSchema,warrantyMigration} from './repairs.ts';
 import {identitySchema} from "./portal-identity.ts";
@@ -32,6 +34,7 @@ export const studioSchema = [
   `CREATE TABLE IF NOT EXISTS studio_payments (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, appointment_id TEXT NOT NULL REFERENCES studio_appointments(id), amount_cents INTEGER NOT NULL CHECK(amount_cents>0), method TEXT NOT NULL CHECK(method IN ('cash','card','etransfer')), reference TEXT NOT NULL DEFAULT '')`,
   `CREATE TABLE IF NOT EXISTS studio_activity (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, record_id TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS studio_photos (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, client_id TEXT NOT NULL REFERENCES studio_clients(id), object_key TEXT NOT NULL UNIQUE, content_type TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', archived_at INTEGER)`,
+  ...membershipSchema,
   ...repairSchema,
   repairSlotTable,
   waiverSchema,
@@ -60,5 +63,5 @@ export async function initializeStudio(db: D1Database) {
   }
   const old=await db.prepare('SELECT id,start_at FROM studio_appointments WHERE local_date IS NULL').all<{id:string;start_at:number}>();
   if(old.results.length)await db.batch(old.results.map(a=>db.prepare('UPDATE studio_appointments SET local_date=? WHERE id=? AND local_date IS NULL').bind(torontoDate(new Date(a.start_at)),a.id)));
-  await db.batch([...capacitySchema,...warrantyMigration,...repairCapacity].map(sql=>db.prepare(sql)));
+  await db.batch([...capacitySchema,...warrantyMigration,...repairCapacity,...membershipCapacity,...communicationsSchema].map(sql=>db.prepare(sql)));
 }
