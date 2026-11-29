@@ -27,6 +27,7 @@ const showPricing = import.meta.env.DEV || pricingDraft.approved;
     {site.googleBusinessUrl && <a href={site.googleBusinessUrl}>Google Business Profile</a>}
   </div>
   <div class="site-footer__details">
+    <img class="footer-monogram" src="/brand/framed-monogram.png" alt="" width="1431" height="1720" loading="lazy" />
     {site.location.displayName && <p>{site.location.displayName}</p>}
     {site.hours.map((hours) => <p>{hours}</p>)}
     {site.contact && <a href={site.contact.href} data-analytics-events={`${site.contact.type}_click`}>{site.contact.label}</a>}
@@ -34,3 +35,7 @@ const showPricing = import.meta.env.DEV || pricingDraft.approved;
     <p class="site-footer__copyright">© {new Date().getFullYear()} {site.businessName}</p>
   </div>
 </footer>
+
+<style>
+  .footer-monogram { display: block; width: clamp(4.25rem, 7.2vw, 6rem); height: auto; margin-bottom: 1rem; }
+</style>
