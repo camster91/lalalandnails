@@ -55,7 +55,7 @@ button, a, summary { -webkit-tap-highlight-color: transparent; }
 .section { padding: clamp(5rem, 9vw, 9rem) var(--page-gutter); }
 [id] { scroll-margin-top: calc(var(--header-height) + 1rem); }
 .section-heading { max-width: 44rem; }
-.eyebrow { margin: 0 0 1.25rem; font-size: .75rem; font-weight: 700; letter-spacing: .15em; line-height: 1.4; text-transform: uppercase; }
+.eyebrow { margin: 0 0 1.25rem; font-family: "Draftpaper", sans-serif; font-size: .75rem; font-weight: 400; letter-spacing: .15em; line-height: 1.4; text-transform: uppercase; }
 h1, h2, h3, p { text-wrap: pretty; }
 h1, h2 { margin: 0; font-family: var(--serif); font-weight: 300; letter-spacing: -.055em; }
 h1 { font-size: clamp(3.2rem, 7vw, 7.2rem); line-height: .9; }
@@ -74,15 +74,12 @@ em { color: var(--plum); font-weight: 300; }
 .faq a:focus-visible, .about a:focus-visible { outline-color: var(--burgundy); }
 .faq summary:focus-visible, .booking-form .button:focus-visible { outline-color: var(--burgundy); }
 
-.brand-logo { position: relative; display: block; width: min(70vw, 34rem); aspect-ratio: 880 / 448; }
-.brand-logo img { position: absolute; }
-.brand-logo__top { top: 0; left: 50%; width: 43.37%; height: 35.06%; }
-.brand-logo__main { inset: 9.59% 0 0; width: 100%; height: 90.41%; }
+.brand-logo { display: block; width: min(70vw, 34rem); height: auto; }
 .brand-logo--compact { width: 9.25rem; }
 
 .site-header { position: fixed; z-index: 30; top: 0; right: 0; left: 0; display: flex; width: 100%; align-items: center; justify-content: space-between; padding: 1rem var(--page-gutter); color: var(--cream); transition: padding 180ms ease; }
 .site-header.is-scrolled { padding-top: .7rem; padding-bottom: .7rem; }
-.site-header__brand { position: relative; z-index: 33; display: block; flex: none; border-radius: 1rem; padding: .35rem .65rem; }
+.site-header__brand { position: relative; z-index: 33; display: block; flex: none; border-radius: 1rem; padding: 1rem 1.65rem; }
 .site-header__brand img { width: 8.75rem; height: auto; }
 .site-nav { display: flex; align-items: center; gap: clamp(.5rem, 1.2vw, 1.15rem); border-radius: 999px; padding: .35rem; color: var(--cream); }
 .site-header__brand, .site-nav, .menu-toggle {
@@ -541,7 +538,7 @@ html, body { overflow-x: clip; }
 @media (max-width: 900px) {
   :root { --header-height: 5.5rem; }
   .site-header, .site-header.is-scrolled { position: fixed; height: var(--header-height); padding: .65rem var(--page-gutter); }
-  .site-header__brand { position: relative; top: auto; left: auto; padding: .25rem .5rem; box-shadow: none; }
+  .site-header__brand { position: relative; top: auto; left: auto; padding: .8rem 1.2rem; box-shadow: none; }
   .site-header__brand img { width: 6.5rem; }
   .site-header.is-scrolled .site-header__brand { transform: none; }
   .menu-toggle { position: relative; top: auto; right: auto; }
@@ -768,3 +765,29 @@ html, body { overflow-x: clip; }
 }
 
 .service-guide-link { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .16em; }
+
+@font-face {
+  font-family: "Draftpaper";
+  src: url("/fonts/draftpaper.otf") format("opentype");
+  font-display: swap;
+}
+
+.faq-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; margin-top: 1.5rem; }
+.faq-comparison figure { position: relative; margin: 0; overflow: hidden; border-radius: .85rem; aspect-ratio: 3 / 4; }
+.faq-comparison img, .faq-comparison video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.faq-comparison img { object-position: center 75%; }
+.faq-comparison figcaption { position: absolute; left: .5rem; top: .5rem; border-radius: 2rem; padding: .25rem .65rem; background: var(--burgundy); color: var(--cream); font-size: .85rem; }
+@media (min-width: 901px) {
+  #faq > .section-heading { align-self: stretch; display: flex; flex-direction: column; }
+  #faq .section-photo { flex: 1.6 1 0; max-height: 38rem; min-height: 0; position: relative; }
+  #faq .section-photo__frame { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .faq-comparison { position: relative; flex: 1 1 0; max-height: min(30rem, 30vw); min-height: 0; }
+  .faq-comparison figure { aspect-ratio: auto; min-height: 0; }
+  .faq-comparison img, .faq-comparison video { position: absolute; inset: 0; }
+}
+
+#site-menu > a {
+  font-family: "Draftpaper", sans-serif;
+  font-weight: 400;
+  letter-spacing: .035em;
+}

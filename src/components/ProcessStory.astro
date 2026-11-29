@@ -11,6 +11,7 @@ const { steps } = Astro.props;
 <section class="process section" id="process" aria-labelledby="process-title" data-process>
   <div class="process__visual reveal" aria-hidden="true">
     <img src="/images/process-olive-manicure.webp" alt="" width="1080" height="1440" loading="lazy" />
+    <video muted playsinline loop hidden preload="none" data-process-video></video>
     <div class="process__visual-overlay">
       <div><span data-process-number>{steps[0]?.number}</span></div>
       <img src="/brand/submark.svg" alt="" />
@@ -41,6 +42,13 @@ const { steps } = Astro.props;
   const process = document.querySelector<HTMLElement>('[data-process]');
   const steps = [...(process?.querySelectorAll<HTMLElement>('[data-process-step]') ?? [])];
   const number = process?.querySelector<HTMLElement>('[data-process-number]');
+  const visual = process?.querySelector<HTMLElement>('.process__visual');
+  const video = visual?.querySelector<HTMLVideoElement>('video');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const mobile = matchMedia('(max-width: 767px)');
+  const clips = ['/videos/process-7245.mp4', '/videos/process-7460.mp4'];
+  let visible = false;
+  let mobileClip = 0;
   let scheduled = false;
 
   const update = () => {
@@ -56,9 +64,29 @@ const { steps } = Astro.props;
     });
     steps.forEach((step) => step.classList.toggle('is-active', step === nearest));
     if (number) number.textContent = nearest.dataset.number ?? '01';
+    if (!video) return;
+    const clip = mobile.matches ? clips[mobileClip] : clips[steps.indexOf(nearest) - 1];
+    if (!visible || reduced.matches || !clip) {
+      video.pause();
+      video.hidden = true;
+      return;
+    }
+    video.loop = !mobile.matches;
+    if (video.getAttribute('src') !== clip) video.src = clip;
+    video.hidden = false;
+    if (video.paused) void video.play().catch(() => {});
+
   };
   const schedule = () => { if (!scheduled) { scheduled = true; requestAnimationFrame(update); } };
   window.addEventListener('scroll', schedule, { passive: true });
   window.addEventListener('resize', schedule);
+  video?.addEventListener('ended', () => { mobileClip = (mobileClip + 1) % clips.length; schedule(); });
+  reduced.addEventListener('change', schedule);
+  if (visual) new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; schedule(); }).observe(visual);
   update();
 </script>
+
+<style>
+  .process__visual > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  video[hidden] { display: none; }
+</style>

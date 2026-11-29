@@ -56,6 +56,18 @@ const { gallery, reviews, faqs, policies } = Astro.props;
           </video>
         </div>
       </figure>
+      <div class="faq-comparison" role="group" aria-label="Before and after Bianca’s manicure">
+        <figure>
+          <img src="/images/faq-before.webp" alt="Short, unpolished natural nails before the manicure" loading="lazy" />
+          <figcaption>Before</figcaption>
+        </figure>
+        <figure>
+          <video autoplay muted loop playsinline preload="none" poster="/images/faq-after.webp" aria-label="Finished manicure with glossy pink nails">
+            <source src="/videos/faq-after.mp4" type="video/mp4" />
+          </video>
+          <figcaption>After</figcaption>
+        </figure>
+      </div>
     </div>
     <div class="faq__content reveal">
       {faqs.map((item) => (
