@@ -22,7 +22,13 @@ export const GET: APIRoute = async ({ request, url }) => {
       )
       .bind(id)
       .all();
-    return json({ appointments: appointments.results, limit: 100 });
+    const form = await getD1()
+      .prepare(
+        "SELECT submitted_at,sensitivities,health_notes,photo_consent,marketing_consent FROM studio_client_forms WHERE client_id=? ORDER BY submitted_at DESC LIMIT 1",
+      )
+      .bind(id)
+      .first();
+    return json({ appointments: appointments.results, form, limit: 100 });
   } catch (error) {
     return json(
       {

@@ -1,0 +1,130 @@
+---
+// Private client page. Reached only through the link Bianca texts; never indexed or cached.
+import '../../styles/global.css';
+import { getD1 } from '../../lib/db';
+import { studioReady } from '../../lib/studio-db';
+import { portalView, saveClientForm } from '../../lib/client-portal';
+import { StudioError } from '../../lib/studio-validation';
+import { siteConfig } from '../../data/site';
+export const prerender = false;
+
+const headers = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' };
+for (const [k, v] of Object.entries(headers)) Astro.response.headers.set(k, v);
+const token = Astro.params.token || '';
+let error = '';
+let view = null;
+try {
+  await studioReady();
+  const db = getD1();
+  if (Astro.request.method === 'POST') {
+    if (Astro.request.headers.get('origin') !== Astro.url.origin) throw new StudioError('Please reload the page and try again.', 403);
+    await saveClientForm(db, token, await Astro.request.formData());
+    return Astro.redirect(`/my/${token}?saved=1`, 303);
+  }
+  view = await portalView(db, token);
+} catch (e) {
+  if (!(e instanceof StudioError)) {
+    Astro.response.status = 503;
+    error = 'This page is having trouble right now. Please try again in a few minutes.';
+  } else {
+    Astro.response.status = e.status;
+    error = e.message;
+  }
+  if (!view && e instanceof StudioError && e.status !== 404) view = await portalView(getD1(), token).catch(() => null);
+}
+if (!view && !error) Astro.response.status = 404;
+const saved = Astro.url.searchParams.has('saved') && !error;
+const tz = 'America/Toronto';
+const day = (n: number) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric' }).format(n);
+const clock = (n: number) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(n);
+const money = (c: number) => new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(c / 100);
+---
+<!doctype html>
+<html lang="en-CA">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#330505" />
+    <link rel="icon" href="/brand/submark.svg" type="image/svg+xml" />
+    <title>Your visit · {siteConfig.businessName}</title>
+  </head>
+  <body class="my">
+    <main id="main" class="my-main">
+      <p class="my-brand">{siteConfig.businessName}</p>
+      {!view ? (
+        <section class="my-card">
+          <h1>{Astro.response.status === 503 ? 'Please try again soon' : "This link doesn't work anymore"}</h1>
+          <p>{Astro.response.status === 503 ? error : 'Please ask Bianca for a new one.'}</p>
+          <a class="my-button" href="/#booking">Request an appointment</a>
+        </section>
+      ) : (
+        <>
+          <h1>Hi {view.firstName}</h1>
+          {saved && <p class="my-notice" role="status">Thanks, Bianca has your answers.</p>}
+          {error && <p class="my-error" role="alert">{error}</p>}
+          <section class="my-card" aria-labelledby="visit-title">
+            <h2 id="visit-title">{view.upcoming.length > 1 ? 'Your next visits' : 'Your next visit'}</h2>
+            {view.upcoming.length ? (
+              <ul class="my-visits">
+                {view.upcoming.map((v) => (
+                  <li>
+                    <strong>{day(v.start_at)}</strong>
+                    <span>{clock(v.start_at)} to {clock(v.end_at)}</span>
+                    <span>{v.service_name} · {money(v.price_cents)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>Nothing booked right now.{view.lastVisit && ` Your last visit was ${day(view.lastVisit)}.`}</p>
+            )}
+            <p class="my-muted">Need to change something? Reply to Bianca's text.</p>
+            <a class={view.upcoming.length ? 'my-link' : 'my-button'} href="/#booking">Book {view.lastVisit || view.upcoming.length ? 'your next visit' : 'a visit'}</a>
+          </section>
+          <section class="my-card" aria-labelledby="form-title">
+            <h2 id="form-title">{view.formDone ? 'Your details' : 'Before your first visit'}</h2>
+            {view.formDone && <p class="my-muted">You've filled this in. Change anything below and save.</p>}
+            <form method="post" class="my-form">
+              <label>Any allergies or product sensitivities?
+                <textarea name="sensitivities" maxlength="500" rows="2" placeholder="Leave blank if none">{view.answers.sensitivities}</textarea>
+              </label>
+              <label>Anything else about your hands or nails Bianca should know?
+                <textarea name="health" maxlength="500" rows="2" placeholder="Leave blank if none">{view.answers.health}</textarea>
+              </label>
+              <details class="my-notes"><summary>Visit notes</summary><ul>{siteConfig.policies.map((p) => <li>{p}</li>)}</ul></details>
+              <label class="my-check"><input type="checkbox" name="policy" value="yes" required checked={view.formDone} /> I've read the visit notes.</label>
+              <label class="my-check"><input type="checkbox" name="photo" value="yes" checked={view.photoConsent} /> Bianca can take photos of my nails for her portfolio.</label>
+              <label class="my-check"><input type="checkbox" name="marketing" value="yes" checked={view.marketingConsent} /> Text me now and then about openings and offers. I can say stop any time.</label>
+              <button class="my-button" type="submit">Save</button>
+            </form>
+          </section>
+          <p class="my-muted my-foot">This page is just for you. Please don't share the link.</p>
+        </>
+      )}
+    </main>
+    <style>
+      .my { background: var(--paper); }
+      .my-main { max-width: 34rem; margin: 0 auto; padding: 2rem 1.1rem 3rem; }
+      .my-brand { font-family: var(--serif); font-size: 1.1rem; margin: 0 0 1.5rem; }
+      .my h1 { font-family: var(--serif); font-size: clamp(2.2rem, 8vw, 3rem); margin: 0 0 1.25rem; }
+      .my h2 { font-family: var(--serif); font-size: 1.5rem; margin: 0 0 .75rem; }
+      .my-card { background: #fff; border: 1px solid #ead9d3; border-radius: var(--radius); padding: 1.25rem; margin-bottom: 1rem; }
+      .my-visits { list-style: none; padding: 0; margin: 0 0 .75rem; display: grid; gap: .75rem; }
+      .my-visits li { display: grid; gap: .15rem; }
+      .my-muted { color: #6f5555; font-size: .95rem; }
+      .my-notice { background: var(--blush-light); padding: .75rem 1rem; border-radius: .75rem; }
+      .my-error { background: #fde8e8; color: #7a1010; padding: .75rem 1rem; border-radius: .75rem; }
+      .my-form { display: grid; gap: 1rem; }
+      .my-form label { display: grid; gap: .35rem; font-weight: 500; }
+      .my-form textarea { font: inherit; padding: .65rem .75rem; border: 1px solid #d9c3bc; border-radius: .6rem; background: var(--paper); }
+      .my-check { display: flex !important; grid-template-columns: none; gap: .6rem !important; align-items: flex-start; font-weight: 400 !important; }
+      .my-check input { width: 1.25rem; height: 1.25rem; margin-top: .2rem; flex: none; }
+      .my-notes summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+      .my-button { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 1.4rem; border: 0; border-radius: 999px; background: var(--burgundy); color: #fff; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+      .my-link { display: inline-flex; min-height: 44px; align-items: center; color: var(--burgundy); font-weight: 600; }
+      .my-foot { text-align: center; margin-top: 1.5rem; }
+      .my :focus-visible { outline: 3px solid var(--plum); outline-offset: 2px; }
+    </style>
+  </body>
+</html>
