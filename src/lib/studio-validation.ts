@@ -92,6 +92,15 @@ export function parseStudioCommand(raw: Record<string, unknown>) {
       priceCents: priceText ? Math.round(Number(priceText) * 100) : null,
     };
   }
+  if (action === "repair.book")
+    return {
+      action: "repair.book" as const,
+      id: null,
+      version: null,
+      appointmentId: uuid(raw.appointmentId),
+      start: torontoInstant(text(raw.date, 10, true), text(raw.time, 5, true)),
+      duration: integer(raw.duration, 15, 120),
+    };
   if (action === "client.link")
     return {
       action: "client.link" as const,
