@@ -62,6 +62,9 @@ export async function startStudio() {
     if (!r.ok) throw Error(data.error || "The request could not be completed.");
     return data;
   }
+  function repairOpen(a: Row) {
+    return a.status === "completed" && !a.repair_of && !a.repairs && Date.now() <= a.start_at + 7 * 86400000;
+  }
   async function clientLink(clientId: string) {
     const data = await api("/api/admin/studio", { action: "client.link", clientId });
     return `${location.origin}/my/${data.token}`;
@@ -564,7 +567,7 @@ export async function startStudio() {
       const calendarLink=googleCalendarLink({start_at:a.start_at,end_at:a.end_at,status:a.status});
       show(
         "Appointment",
-        `<h3>${esc(a.client_name)}</h3><dl class="studio-details"><div><dt>Service</dt><dd>${esc(a.service_name)}</dd></div><div><dt>When · Toronto</dt><dd>${dateLabel(torontoDate(new Date(a.start_at)))} · ${esc(time(a.start_at))}–${esc(time(a.end_at))}</dd></div><div><dt>Saved service price</dt><dd>${money(a.price_cents)}</dd></div><div><dt>Notes</dt><dd>${esc(a.notes || "No notes yet.")}</dd></div></dl>${badge(a.status)}<div class="studio-actions">${a.phone ? `<a class="studio-button studio-button--light" href="tel:${esc(a.phone)}">Call client</a><a class="studio-button studio-button--light" href="sms:${esc(a.phone)}">Text client</a>` : ""}${calendarLink?`<a class="studio-button studio-button--light" href="${esc(calendarLink)}" target="_blank" rel="noopener noreferrer">${icon("calendar-plus")} Add to Google Calendar</a>`:''}${button("Reschedule", "appointment", id, true)}${button("Record payment", "payment", id, true)}</div><form class="studio-form" data-command="appointment.status" style="margin-top:20px">${hidden(a)}<label>Status<select name="status">${["confirmed", "completed", "cancelled", "no-show"].map((s) => `<option ${s === a.status ? "selected" : ""}>${s}</option>`).join("")}</select></label><p class="studio-form-error" role="alert"></p><button class="studio-button">Save status</button></form><p class="studio-muted" style="margin-top:16px">These changes do not send a message or issue a refund. Google Calendar opens a separate event draft; review and save it there. Rescheduling or cancelling here does not update that calendar copy.</p>`,
+        `<h3>${esc(a.client_name)}</h3><dl class="studio-details"><div><dt>Service</dt><dd>${esc(a.service_name)}</dd></div><div><dt>When · Toronto</dt><dd>${dateLabel(torontoDate(new Date(a.start_at)))} · ${esc(time(a.start_at))}–${esc(time(a.end_at))}</dd></div><div><dt>${a.repair_of ? "Price" : "Saved service price"}</dt><dd>${a.repair_of ? "Free repair" : money(a.price_cents)}</dd></div>${a.repair_of ? "" : `<div><dt>Paid</dt><dd>${a.paid_cents ? `${money(a.paid_cents)}${a.paid_cents < a.price_cents ? ` of ${money(a.price_cents)}` : ""}` : "Not paid yet"}</dd></div>`}<div><dt>Notes</dt><dd>${esc(a.notes || "No notes yet.")}</dd></div></dl>${badge(a.status)}<div class="studio-actions">${a.phone ? `<a class="studio-button studio-button--light" href="tel:${esc(a.phone)}">Call client</a><a class="studio-button studio-button--light" href="sms:${esc(a.phone)}">Text client</a>` : ""}${calendarLink?`<a class="studio-button studio-button--light" href="${esc(calendarLink)}" target="_blank" rel="noopener noreferrer">${icon("calendar-plus")} Add to Google Calendar</a>`:''}${button("Reschedule", "appointment", id, true)}${a.repair_of ? "" : button("Record payment", "payment", id, true)}${repairOpen(a) ? button(`Free repair · until ${dateLabel(torontoDate(new Date(a.start_at + 7 * 86400000)))}`, "repair", id, true) : ""}</div>${a.repairs ? `<p class="studio-muted">Free repair booked for this visit.</p>` : ""}<form class="studio-form" data-command="appointment.status" style="margin-top:20px">${hidden(a)}<label>Status<select name="status">${["confirmed", "completed", "cancelled", "no-show"].map((s) => `<option ${s === a.status ? "selected" : ""}>${s}</option>`).join("")}</select></label><p class="studio-form-error" role="alert"></p><button class="studio-button">Save status</button></form><p class="studio-muted" style="margin-top:16px">These changes do not send a message or issue a refund. Google Calendar opens a separate event draft; review and save it there. Rescheduling or cancelling here does not update that calendar copy.</p>`,
       );
       return;
     }
@@ -594,6 +597,16 @@ export async function startStudio() {
           select("Client", "clientId", state.clients) +
             area("Availability and service preferences", "notes") +
             check("Client explicitly asked to join the waitlist.", "consent"),
+        ),
+      );
+      return;
+    }
+    if (kind === "repair" && appointment) {
+      show(
+        "Book a free repair",
+        form(
+          "repair.book",
+          `<p class="studio-notice">Free within a week of the ${dateLabel(torontoDate(new Date(appointment.start_at)))} visit. No charge is added.</p><input type="hidden" name="appointmentId" value="${esc(id)}"/><div class="studio-form-grid">${field("Date · Toronto", "date", torontoDate(), "date", "required")}${field("Start · Toronto", "time", "10:00", "time", "required")}</div><label>Length<select name="duration"><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60" selected>1 hour</option></select></label>`,
         ),
       );
       return;
