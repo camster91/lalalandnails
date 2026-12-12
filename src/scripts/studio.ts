@@ -62,6 +62,10 @@ export async function startStudio() {
     if (!r.ok) throw Error(data.error || "The request could not be completed.");
     return data;
   }
+  async function clientLink(clientId: string) {
+    const data = await api("/api/admin/studio", { action: "client.link", clientId });
+    return `${location.origin}/my/${data.token}`;
+  }
   function navigate(next: string) {
     page = next;
     location.hash = next;
@@ -402,20 +406,23 @@ export async function startStudio() {
           client,
         ) +
           (client
-            ? `<div class="studio-client-history"><h3>Appointment history</h3><div id="client-history">Loading history…</div></div><div class="studio-actions">${button("Book again", "client-book", client.id)}${button("Archive client", "archive-client", client.id, true)}</div>`
+            ? `<div class="studio-client-history"><h3>Appointment history</h3><div id="client-history">Loading history…</div></div><div class="studio-actions">${button("Book again", "client-book", client.id)}${button("Send client link", "client-link", client.id, true)}${button("Archive client", "archive-client", client.id, true)}</div>`
             : ""),
       );
       if (client) {
-        const history = demo
-          ? state.appointments.filter((a) => a.client_id === client.id)
-          : (
-              await api(
-                `/api/admin/client-history?id=${encodeURIComponent(client.id)}`,
-              )
-            ).appointments;
+        const data = demo
+          ? { appointments: state.appointments.filter((a) => a.client_id === client.id), form: null }
+          : await api(
+              `/api/admin/client-history?id=${encodeURIComponent(client.id)}`,
+            );
+        const history = data.appointments;
+        const clientForm = data.form as Row | null;
         const target = body.querySelector("#client-history");
         if (target)
           target.innerHTML =
+            (clientForm
+              ? `<p class="studio-notice">Client form filled ${dateLabel(torontoDate(new Date(clientForm.submitted_at)))}.${clientForm.health_notes ? ` Notes: ${esc(clientForm.health_notes)}` : ""}</p>`
+              : "") +
             history
               .map(
                 (a: Row) =>
@@ -458,6 +465,28 @@ export async function startStudio() {
             ? `<div class="studio-actions">${button("Archive service", "archive-service", service.id, true)}</div>`
             : ""),
       );
+      return;
+    }
+    if (kind === "client-link") {
+      if (demo) {
+        show("Client link", "<p>Private client links work in the signed-in live workspace only.</p>");
+        return;
+      }
+      const url = await clientLink(id);
+      const first = String(client?.name || "").split(/\s+/)[0];
+      const msg = `Hi ${first}, here's your La La Land Nails page with your visit details and a quick form: ${url}`;
+      show(
+        "Client link",
+        `<p>This private page shows ${esc(first || "the client")}'s visits and a short form. Any older link stops working.</p><label class="studio-form">Link<input id="client-url" type="url" readonly value="${esc(url)}" /></label><div class="studio-actions">${client?.phone ? `<a class="studio-button" href="sms:${esc(client.phone)}?&body=${encodeURIComponent(msg)}">Text it</a>` : ""}${button("Copy link", "client-link-copy", "", true)}</div>`,
+      );
+      return;
+    }
+    if (kind === "client-link-copy") {
+      const input = body.querySelector<HTMLInputElement>("#client-url");
+      if (input) {
+        try { await navigator.clipboard.writeText(input.value); toast("Link copied."); }
+        catch { input.focus(); input.select(); toast("Select and copy the link."); }
+      }
       return;
     }
     if (kind === "client-book") {
@@ -922,6 +951,7 @@ export async function startStudio() {
     controls.forEach((b) => (b.disabled = true));
     err.textContent = "";
     try {
+      let saved: Record<string, any> | null = null;
       if (f.dataset.lead) {
         raw.action = submit?.value || "update";
         if (demo) {
@@ -946,12 +976,15 @@ export async function startStudio() {
           delete raw.amount;
         }
         if (demo) await demoSave(raw);
-        else await api("/api/admin/studio", raw);
+        else saved = await api("/api/admin/studio", raw);
       }
       if (raw.action === "request.resolve" && raw.outcome === "confirm") {
         const l = [...leads, ...(state.attention || []), ...(state.requestedBlocks || [])].find((x) => x.id === raw.leadId);
         const first = String(l?.name || "").split(/\s+/)[0];
-        const msg = `Hi ${first}, you're booked at La La Land Nails on ${l ? dateLabel(l.preferredDate) : ""} at ${l?.preferredTime || ""}. See you then!`;
+        let link = "";
+        if (saved?.clientId)
+          link = await clientLink(String(saved.clientId)).catch(() => "");
+        const msg = `Hi ${first}, you're booked at La La Land Nails on ${l ? dateLabel(l.preferredDate) : ""} at ${l?.preferredTime || ""}. See you then!${link ? ` Your visit details and a quick form: ${link}` : ""}`;
         show("Booked", `<p class="studio-notice">${esc(l?.name || "The client")} is on your calendar. They haven't been told yet.</p><div class="studio-actions">${l?.phone ? `<a class="studio-button" href="sms:${esc(l.phone)}?&body=${encodeURIComponent(msg)}">Text them</a>` : ""}<button class="studio-link" type="button" data-close>Done</button></div>`);
         await load();
         return;

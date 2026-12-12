@@ -31,8 +31,8 @@ export async function resolveRequest(
   if (!lead) throw new StudioError('This request is unavailable. Refresh and try again.', 409);
 
   // Idempotent: a request only ever gets one appointment.
-  const existing = await db.prepare('SELECT id,version,status FROM studio_appointments WHERE lead_id=?').bind(lead.id).first<{ id: string; version: number; status: string }>();
-  if (existing) return { id: existing.id, version: existing.version, already: true };
+  const existing = await db.prepare('SELECT id,version,status,client_id FROM studio_appointments WHERE lead_id=?').bind(lead.id).first<{ id: string; version: number; status: string; client_id: string }>();
+  if (existing) return { id: existing.id, version: existing.version, clientId: existing.client_id, already: true };
   if (lead.status === 'declined') throw new StudioError('This request was already marked as not booked.', 409);
 
   const start = lead.requested_start ?? (lead.preferred_date && lead.preferred_time ? torontoInstant(lead.preferred_date, lead.preferred_time) : null);
@@ -111,13 +111,13 @@ export async function resolveRequest(
     if (error instanceof StudioError) throw error;
     const message = String(error);
     if (message.includes('UNIQUE') && message.includes('lead_id')) {
-      const again = await db.prepare('SELECT id,version FROM studio_appointments WHERE lead_id=?').bind(lead.id).first<{ id: string; version: number }>();
-      if (again) return { ...again, already: true };
+      const again = await db.prepare('SELECT id,version,client_id FROM studio_appointments WHERE lead_id=?').bind(lead.id).first<{ id: string; version: number; client_id: string }>();
+      if (again) return { id: again.id, version: again.version, clientId: again.client_id, already: true };
     }
     if (message.includes('studio_overlap') || message.includes('booking_day_unavailable'))
       throw new StudioError('Something else is already booked at this time. Check the calendar first.', 409);
     if (message.includes('UNIQUE')) throw new StudioError('Someone else just saved this. Refresh and try again.', 409);
     throw error;
   }
-  return { id: appointmentId, version, already: false };
+  return { id: appointmentId, version, clientId, already: false };
 }

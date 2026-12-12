@@ -1,6 +1,7 @@
 import {requestWindow,BookingSlotError} from './booking-availability.ts';
 import {torontoDate} from './crm.ts';
 import {resolveRequest} from './studio-requests.ts';
+import {createClientLink} from './client-portal.ts';
 import {
   StudioError,
   torontoInstant,
@@ -13,6 +14,8 @@ export async function saveStudioCommand(
 ) {
   if (c.action === "request.resolve")
     return resolveRequest(db, c, actor);
+  if (c.action === "client.link")
+    return createClientLink(db, c.clientId, actor);
   const id = c.id ?? crypto.randomUUID(),
     now = Math.max(Date.now(), (c.version ?? 0) + 1);
   let mutation: D1PreparedStatement;

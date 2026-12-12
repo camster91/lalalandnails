@@ -92,6 +92,13 @@ export function parseStudioCommand(raw: Record<string, unknown>) {
       priceCents: priceText ? Math.round(Number(priceText) * 100) : null,
     };
   }
+  if (action === "client.link")
+    return {
+      action: "client.link" as const,
+      id: null,
+      version: null,
+      clientId: uuid(raw.clientId),
+    };
   if (action === "lead.create") {
     const phone = phoneKey(text(raw.phone, 40, true));
     if (!flag(raw.consent)) invalid("Confirm the client asked for a response.");
