@@ -62,6 +62,8 @@ export function demoSnapshot() {
   };
 }
 export const demoLeads = [
+  { id: "l-up", name: "Maya Fictional", phone: "+14165550111", contactMethod: "text", notes: "Soft pink, almond.", status: "pending", preferredDate: "2027-01-14", preferredTime: "11:00", createdAt: Date.parse("2026-12-10T12:00Z"), updatedAt: 1, adminNote: "", followUpDate: null },
+  { id: "l-past", name: "Ava Sample", phone: "+14165550112", contactMethod: "call", notes: "", status: "pending", preferredDate: "2026-11-25", preferredTime: "13:00", createdAt: Date.parse("2026-11-20T12:00Z"), updatedAt: 1, adminNote: "", followUpDate: null },
   {
     id: "l1",
     name: "Chloe Park",

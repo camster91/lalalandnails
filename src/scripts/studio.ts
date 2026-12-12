@@ -118,8 +118,15 @@ export async function startStudio() {
       parts = t.split(/\s/);
     return `<div class="studio-row"><div class="studio-time">${esc(parts[0])}<small>${esc(parts.slice(1).join(" "))}</small></div><span class="studio-initials">${initials(a.client_name)}</span><div class="studio-row-main"><strong>${esc(a.client_name)}</strong><p>${esc(a.service_name)}</p></div>${badge(a.status)}<button class="studio-icon-button" data-open="appointment-detail" data-id="${esc(a.id)}" aria-label="Open appointment for ${esc(a.client_name)}">${icon("caret-right")}</button></div>`;
   }
+  const isPast = (l: Row) => {
+    if (!l.preferredDate) return false;
+    const today = torontoDate();
+    return l.preferredDate < today || (l.preferredDate === today && (l.preferredTime || "00:00") <= localTime(Date.now()));
+  };
   function leadRow(l: Row) {
-    return `<div class="studio-row"><span class="studio-initials">${icon(l.status === "pending" ? "chat-circle" : "clock")}</span><div class="studio-row-main"><span class="studio-eyebrow">${l.status === "pending" ? "New enquiry" : "Follow-up"}</span><br/><strong>${esc(l.name)}</strong><p>${esc(l.notes || l.adminNote || "Appointment enquiry")}</p></div><button class="studio-icon-button" data-open="lead" data-id="${esc(l.id)}" aria-label="Open enquiry from ${esc(l.name)}">${icon("caret-right")}</button></div>`;
+    const when = l.preferredDate ? `${dateLabel(l.preferredDate)} · ${esc(l.preferredTime)}` : "";
+    const label = l.status !== "pending" ? "Follow-up" : l.preferredDate ? (isPast(l) ? "Past date · sort this out" : "Booking request") : "New enquiry";
+    return `<div class="studio-row"><span class="studio-initials">${icon(l.status === "pending" ? "chat-circle" : "clock")}</span><div class="studio-row-main"><span class="studio-eyebrow">${label}</span><br/><strong>${esc(l.name)}</strong><p>${when || esc(l.notes || l.adminNote || "Appointment enquiry")}</p></div><button class="studio-button${isPast(l) ? " studio-button--light" : ""}" data-open="lead" data-id="${esc(l.id)}" aria-label="Open request from ${esc(l.name)}">${l.status === "pending" && l.preferredDate ? (isPast(l) ? "Sort out" : "Confirm") : "Open"}</button></div>`;
   }
   function render() {
     if (!state) return;
@@ -151,7 +158,6 @@ export async function startStudio() {
             .filter(
               (l) => !["completed", "declined", "confirmed"].includes(l.status),
             )
-            .slice(0, 2)
             .map(leadRow)
             .join("") ||
           empty(
@@ -590,9 +596,17 @@ export async function startStudio() {
     }
     if (kind === "lead" && lead) {
       const l = lead;
+      const open = l.preferredDate && ["pending", "contacted"].includes(l.status);
+      const past = isPast(l);
+      const priceField = field("Price · CAD before tax", "price", "", "text", 'inputmode="decimal" maxlength="8" placeholder="Leave blank to use the estimate"');
+      const resolve = !open
+        ? ""
+        : past
+          ? `<form class="studio-form" data-command="request.resolve"><input type="hidden" name="leadId" value="${esc(id)}"/><p class="studio-notice">This date has passed and it was never confirmed here. What happened?</p>${priceField}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button" name="outcome" value="attended">Came in</button><button class="studio-button studio-button--light" name="outcome" value="no-show">No-show</button><button class="studio-button studio-button--light" name="outcome" value="not-booked">Never booked</button></div></form>`
+          : `<form class="studio-form" data-command="request.resolve"><input type="hidden" name="leadId" value="${esc(id)}"/>${priceField}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button" name="outcome" value="confirm">Confirm booking</button><button class="studio-button studio-button--light" name="outcome" value="not-booked">Can't take it</button></div><p class="studio-muted">Confirm adds the client and the appointment for you. Can't take it frees the day. Neither one messages the client.</p></form>`;
       show(
-        "Appointment enquiry",
-        `<h3>${esc(l.name)}</h3>${badge(l.status)}${l.preferredDate ? `<p class="studio-notice">Requested: ${dateLabel(l.preferredDate)} · ${esc(l.preferredTime)} Toronto · two-hour block. Confirm details with the client. Decline the request to reopen the day; archiving does not cancel it.</p>` : ""}<p style="margin-top:12px">${esc(l.notes || "No client note.")}</p><section data-enquiry-details aria-label="Service and inspiration"></section><p class="studio-muted">Source: ${esc(l.leadSource || "unknown")} · Prefers a ${l.contactMethod === "call" ? "call" : "text"} back</p><div class="studio-actions">${l.phone ? `<a class="studio-button studio-button--light" href="tel:${esc(l.phone)}">Call</a><a class="studio-button studio-button--light" href="sms:${esc(l.phone)}">Text client</a>` : ""}${button("Create booking", "convert", id)}${button("Add as client", "lead-client", id, true)}</div><form class="studio-form" data-lead="${esc(id)}" style="margin-top:24px"><input type="hidden" name="updatedAt" value="${l.updatedAt}"/><label>Status<select name="status">${["pending", "contacted", "confirmed", "declined", "completed"].map((s) => `<option ${s === l.status ? "selected" : ""}>${s}</option>`).join("")}</select></label>${field("Follow-up date", "followUpDate", l.followUpDate || "", "date", 'min="2000-01-01" max="2099-12-31"')}${area("Private staff note", "adminNote", l.adminNote || "", 500)}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button" name="action" value="update">Save enquiry</button><button class="studio-button studio-button--light" name="action" value="${l.archivedAt ? "restore" : "archive"}">${l.archivedAt ? "Restore" : "Archive"}</button></div></form>`,
+        l.preferredDate ? "Booking request" : "Appointment enquiry",
+        `<h3>${esc(l.name)}</h3>${badge(l.status)}${l.preferredDate ? `<p class="studio-notice"><strong>${dateLabel(l.preferredDate)} · ${esc(l.preferredTime)}</strong> · two hours</p>` : ""}<section data-enquiry-details aria-label="Service and inspiration"></section>${l.notes ? `<p style="margin-top:12px">${esc(l.notes)}</p>` : ""}<div class="studio-actions">${l.phone ? `<a class="studio-button studio-button--light" href="tel:${esc(l.phone)}">Call</a><a class="studio-button studio-button--light" href="sms:${esc(l.phone)}">Text</a>` : ""}${l.preferredDate ? "" : button("Create booking", "convert", id)}</div>${resolve}<details style="margin-top:24px"><summary>Notes and follow-up</summary><form class="studio-form" data-lead="${esc(id)}"><input type="hidden" name="updatedAt" value="${l.updatedAt}"/><label>Status<select name="status">${["pending", "contacted", ...(["confirmed", "declined", "completed"].includes(l.status) || !l.preferredDate ? ["confirmed", "declined", "completed"] : [])].map((s) => `<option ${s === l.status ? "selected" : ""}>${s}</option>`).join("")}</select></label>${field("Follow-up date", "followUpDate", l.followUpDate || "", "date", 'min="2000-01-01" max="2099-12-31"')}${area("Private staff note", "adminNote", l.adminNote || "", 500)}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button" name="action" value="update">Save</button><button class="studio-button studio-button--light" name="action" value="${l.archivedAt ? "restore" : "archive"}">${l.archivedAt ? "Restore" : "Archive"}</button></div></form></details>`,
       );
       const details=body.querySelector<HTMLElement>('[data-enquiry-details]');
       if(details){if(demo)details.textContent='Service selections and inspiration appear here for submitted requests.';else void loadBookingEnquiryDetails(details,id);}
@@ -793,6 +807,10 @@ export async function startStudio() {
       });
       leadTotal = leads.length;
       return;
+    } else if (a === "request.resolve") {
+      const l = [...leads, ...(fixture!.attention || [])].find((x) => x.id === raw.leadId);
+      if (l) l.status = raw.outcome === "not-booked" ? "declined" : raw.outcome === "attended" ? "completed" : "confirmed";
+      return;
     } else return;
     const index = collection!.findIndex((r) => r.id === id);
     if (index < 0) collection!.push(row!);
@@ -913,6 +931,7 @@ export async function startStudio() {
         } else await api(`/api/admin/bookings/${f.dataset.lead}`, raw);
       } else {
         raw.action = f.dataset.command;
+        if (submit?.name && submit.name !== "action") raw[submit.name] = submit.value;
         for (const name of [
           "marketingConsent",
           "photoConsent",
@@ -928,6 +947,14 @@ export async function startStudio() {
         }
         if (demo) await demoSave(raw);
         else await api("/api/admin/studio", raw);
+      }
+      if (raw.action === "request.resolve" && raw.outcome === "confirm") {
+        const l = [...leads, ...(state.attention || []), ...(state.requestedBlocks || [])].find((x) => x.id === raw.leadId);
+        const first = String(l?.name || "").split(/\s+/)[0];
+        const msg = `Hi ${first}, you're booked at La La Land Nails on ${l ? dateLabel(l.preferredDate) : ""} at ${l?.preferredTime || ""}. See you then!`;
+        show("Booked", `<p class="studio-notice">${esc(l?.name || "The client")} is on your calendar. They haven't been told yet.</p><div class="studio-actions">${l?.phone ? `<a class="studio-button" href="sms:${esc(l.phone)}?&body=${encodeURIComponent(msg)}">Text them</a>` : ""}<button class="studio-link" type="button" data-close>Done</button></div>`);
+        await load();
+        return;
       }
       dialog.close();
       toast(demo ? "Saved in this demo only." : "Saved.");

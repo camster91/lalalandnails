@@ -1,5 +1,6 @@
 import {requestWindow,BookingSlotError} from './booking-availability.ts';
 import {torontoDate} from './crm.ts';
+import {resolveRequest} from './studio-requests.ts';
 import {
   StudioError,
   torontoInstant,
@@ -10,6 +11,8 @@ export async function saveStudioCommand(
   db: D1Database,
   actor: string,
 ) {
+  if (c.action === "request.resolve")
+    return resolveRequest(db, c, actor);
   const id = c.id ?? crypto.randomUUID(),
     now = Math.max(Date.now(), (c.version ?? 0) + 1);
   let mutation: D1PreparedStatement;
