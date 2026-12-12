@@ -62,6 +62,18 @@ export async function startStudio() {
     if (!r.ok) throw Error(data.error || "The request could not be completed.");
     return data;
   }
+  function dueSection() {
+    const due = (state.dueClients || []) as Row[];
+    if (!due.length) return "";
+    return `<section class="studio-section">${sectionHead("Due for a visit")}${due
+      .map((c) => {
+        const weeks = Math.max(3, Math.round((Date.now() - c.last_visit) / (7 * 86400000)));
+        const first = String(c.name).split(/\s+/)[0];
+        const msg = `Hi ${first}, it's been a few weeks since your last manicure. Want me to save you a spot? You can also pick a time here: ${location.origin}/#booking`;
+        return `<div class="studio-row"><span class="studio-initials">${initials(c.name)}</span><div class="studio-row-main"><strong>${esc(c.name)}</strong><p>Last visit ${weeks} weeks ago · nothing booked</p></div><a class="studio-button studio-button--light" href="sms:${esc(c.phone)}?&body=${encodeURIComponent(msg)}" aria-label="Text ${esc(c.name)}">Text</a></div>`;
+      })
+      .join("")}<p class="studio-muted">Nothing is sent until you tap Text and send it from your phone.</p></section>`;
+  }
   function repairOpen(a: Row) {
     return a.status === "completed" && !a.repair_of && !a.repairs && Date.now() <= a.start_at + 7 * 86400000;
   }
@@ -171,7 +183,7 @@ export async function startStudio() {
             "You’re all caught up",
             "New appointment enquiries and follow-ups will appear here.",
           )
-        }</section></div>`;
+        }</section></div>${dueSection()}`;
     } else if (page === "calendar") {
       const base = new Date(date + "T12:00Z"),
         monday = new Date(base);

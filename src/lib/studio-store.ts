@@ -384,8 +384,18 @@ export async function studioSnapshot(
     .bind(start, end)
     .first();
 
+  // Clients who came in 3 to 17 weeks ago and have nothing booked: a nudge list, never sent automatically.
+  const dueClients = await all(
+    `SELECT c.id,c.name,c.phone,MAX(a.start_at) last_visit FROM studio_clients c JOIN studio_appointments a ON a.client_id=c.id AND a.status='completed' AND a.price_cents>0
+ WHERE c.archived_at IS NULL AND c.phone IS NOT NULL AND NOT EXISTS(SELECT 1 FROM studio_appointments f WHERE f.client_id=c.id AND f.status='confirmed' AND f.end_at>?)
+ GROUP BY c.id HAVING last_visit<=? AND last_visit>=? ORDER BY last_visit LIMIT 5`,
+    Date.now(),
+    Date.now() - 21 * 86400000,
+    Date.now() - 120 * 86400000,
+  );
   return {
     date,
+    dueClients,
     clients,
     clientCount,
     clientPage: page,
