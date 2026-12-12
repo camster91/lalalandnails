@@ -62,6 +62,25 @@ export async function startStudio() {
     if (!r.ok) throw Error(data.error || "The request could not be completed.");
     return data;
   }
+  function dueSection() {
+    const due = (state.dueClients || []) as Row[];
+    if (!due.length) return "";
+    return `<section class="studio-section">${sectionHead("Due for a visit")}${due
+      .map((c) => {
+        const weeks = Math.max(3, Math.round((Date.now() - c.last_visit) / (7 * 86400000)));
+        const first = String(c.name).split(/\s+/)[0];
+        const msg = `Hi ${first}, it's been a few weeks since your last manicure. Want me to save you a spot? You can also pick a time here: ${location.origin}/#booking`;
+        return `<div class="studio-row"><span class="studio-initials">${initials(c.name)}</span><div class="studio-row-main"><strong>${esc(c.name)}</strong><p>Last visit ${weeks} weeks ago · nothing booked</p></div><a class="studio-button studio-button--light" href="sms:${esc(c.phone)}?&body=${encodeURIComponent(msg)}" aria-label="Text ${esc(c.name)}">Text</a></div>`;
+      })
+      .join("")}<p class="studio-muted">Nothing is sent until you tap Text and send it from your phone.</p></section>`;
+  }
+  function repairOpen(a: Row) {
+    return a.status === "completed" && !a.repair_of && !a.repairs && Date.now() <= a.start_at + 7 * 86400000;
+  }
+  async function clientLink(clientId: string) {
+    const data = await api("/api/admin/studio", { action: "client.link", clientId });
+    return `${location.origin}/my/${data.token}`;
+  }
   function navigate(next: string) {
     page = next;
     location.hash = next;
@@ -118,8 +137,15 @@ export async function startStudio() {
       parts = t.split(/\s/);
     return `<div class="studio-row"><div class="studio-time">${esc(parts[0])}<small>${esc(parts.slice(1).join(" "))}</small></div><span class="studio-initials">${initials(a.client_name)}</span><div class="studio-row-main"><strong>${esc(a.client_name)}</strong><p>${esc(a.service_name)}</p></div>${badge(a.status)}<button class="studio-icon-button" data-open="appointment-detail" data-id="${esc(a.id)}" aria-label="Open appointment for ${esc(a.client_name)}">${icon("caret-right")}</button></div>`;
   }
+  const isPast = (l: Row) => {
+    if (!l.preferredDate) return false;
+    const today = torontoDate();
+    return l.preferredDate < today || (l.preferredDate === today && (l.preferredTime || "00:00") <= localTime(Date.now()));
+  };
   function leadRow(l: Row) {
-    return `<div class="studio-row"><span class="studio-initials">${icon(l.status === "pending" ? "chat-circle" : "clock")}</span><div class="studio-row-main"><span class="studio-eyebrow">${l.status === "pending" ? "New enquiry" : "Follow-up"}</span><br/><strong>${esc(l.name)}</strong><p>${esc(l.notes || l.adminNote || "Appointment enquiry")}</p></div><button class="studio-icon-button" data-open="lead" data-id="${esc(l.id)}" aria-label="Open enquiry from ${esc(l.name)}">${icon("caret-right")}</button></div>`;
+    const when = l.preferredDate ? `${dateLabel(l.preferredDate)} · ${esc(l.preferredTime)}` : "";
+    const label = l.status !== "pending" ? "Follow-up" : l.preferredDate ? (isPast(l) ? "Past date · sort this out" : "Booking request") : "New enquiry";
+    return `<div class="studio-row"><span class="studio-initials">${icon(l.status === "pending" ? "chat-circle" : "clock")}</span><div class="studio-row-main"><span class="studio-eyebrow">${label}</span><br/><strong>${esc(l.name)}</strong><p>${when || esc(l.notes || l.adminNote || "Appointment enquiry")}</p></div><button class="studio-button${isPast(l) ? " studio-button--light" : ""}" data-open="lead" data-id="${esc(l.id)}" aria-label="Open request from ${esc(l.name)}">${l.status === "pending" && l.preferredDate ? (isPast(l) ? "Sort out" : "Confirm") : "Open"}</button></div>`;
   }
   function render() {
     if (!state) return;
@@ -151,14 +177,13 @@ export async function startStudio() {
             .filter(
               (l) => !["completed", "declined", "confirmed"].includes(l.status),
             )
-            .slice(0, 2)
             .map(leadRow)
             .join("") ||
           empty(
             "You’re all caught up",
             "New appointment enquiries and follow-ups will appear here.",
           )
-        }</section></div>`;
+        }</section></div>${dueSection()}`;
     } else if (page === "calendar") {
       const base = new Date(date + "T12:00Z"),
         monday = new Date(base);
@@ -396,20 +421,23 @@ export async function startStudio() {
           client,
         ) +
           (client
-            ? `<div class="studio-client-history"><h3>Appointment history</h3><div id="client-history">Loading history…</div></div><div class="studio-actions">${button("Book again", "client-book", client.id)}${button("Archive client", "archive-client", client.id, true)}</div>`
+            ? `<div class="studio-client-history"><h3>Appointment history</h3><div id="client-history">Loading history…</div></div><div class="studio-actions">${button("Book again", "client-book", client.id)}${button("Send client link", "client-link", client.id, true)}${button("Archive client", "archive-client", client.id, true)}</div>`
             : ""),
       );
       if (client) {
-        const history = demo
-          ? state.appointments.filter((a) => a.client_id === client.id)
-          : (
-              await api(
-                `/api/admin/client-history?id=${encodeURIComponent(client.id)}`,
-              )
-            ).appointments;
+        const data = demo
+          ? { appointments: state.appointments.filter((a) => a.client_id === client.id), form: null }
+          : await api(
+              `/api/admin/client-history?id=${encodeURIComponent(client.id)}`,
+            );
+        const history = data.appointments;
+        const clientForm = data.form as Row | null;
         const target = body.querySelector("#client-history");
         if (target)
           target.innerHTML =
+            (clientForm
+              ? `<p class="studio-notice">Client form filled ${dateLabel(torontoDate(new Date(clientForm.submitted_at)))}.${clientForm.health_notes ? ` Notes: ${esc(clientForm.health_notes)}` : ""}</p>`
+              : "") +
             history
               .map(
                 (a: Row) =>
@@ -452,6 +480,28 @@ export async function startStudio() {
             ? `<div class="studio-actions">${button("Archive service", "archive-service", service.id, true)}</div>`
             : ""),
       );
+      return;
+    }
+    if (kind === "client-link") {
+      if (demo) {
+        show("Client link", "<p>Private client links work in the signed-in live workspace only.</p>");
+        return;
+      }
+      const url = await clientLink(id);
+      const first = String(client?.name || "").split(/\s+/)[0];
+      const msg = `Hi ${first}, here's your La La Land Nails page with your visit details and a quick form: ${url}`;
+      show(
+        "Client link",
+        `<p>This private page shows ${esc(first || "the client")}'s visits and a short form. Any older link stops working.</p><label class="studio-form">Link<input id="client-url" type="url" readonly value="${esc(url)}" /></label><div class="studio-actions">${client?.phone ? `<a class="studio-button" href="sms:${esc(client.phone)}?&body=${encodeURIComponent(msg)}">Text it</a>` : ""}${button("Copy link", "client-link-copy", "", true)}</div>`,
+      );
+      return;
+    }
+    if (kind === "client-link-copy") {
+      const input = body.querySelector<HTMLInputElement>("#client-url");
+      if (input) {
+        try { await navigator.clipboard.writeText(input.value); toast("Link copied."); }
+        catch { input.focus(); input.select(); toast("Select and copy the link."); }
+      }
       return;
     }
     if (kind === "client-book") {
@@ -529,7 +579,7 @@ export async function startStudio() {
       const calendarLink=googleCalendarLink({start_at:a.start_at,end_at:a.end_at,status:a.status});
       show(
         "Appointment",
-        `<h3>${esc(a.client_name)}</h3><dl class="studio-details"><div><dt>Service</dt><dd>${esc(a.service_name)}</dd></div><div><dt>When · Toronto</dt><dd>${dateLabel(torontoDate(new Date(a.start_at)))} · ${esc(time(a.start_at))}–${esc(time(a.end_at))}</dd></div><div><dt>Saved service price</dt><dd>${money(a.price_cents)}</dd></div><div><dt>Notes</dt><dd>${esc(a.notes || "No notes yet.")}</dd></div></dl>${badge(a.status)}<div class="studio-actions">${a.phone ? `<a class="studio-button studio-button--light" href="tel:${esc(a.phone)}">Call client</a><a class="studio-button studio-button--light" href="sms:${esc(a.phone)}">Text client</a>` : ""}${calendarLink?`<a class="studio-button studio-button--light" href="${esc(calendarLink)}" target="_blank" rel="noopener noreferrer">${icon("calendar-plus")} Add to Google Calendar</a>`:''}${button("Reschedule", "appointment", id, true)}${button("Record payment", "payment", id, true)}</div><form class="studio-form" data-command="appointment.status" style="margin-top:20px">${hidden(a)}<label>Status<select name="status">${["confirmed", "completed", "cancelled", "no-show"].map((s) => `<option ${s === a.status ? "selected" : ""}>${s}</option>`).join("")}</select></label><p class="studio-form-error" role="alert"></p><button class="studio-button">Save status</button></form><p class="studio-muted" style="margin-top:16px">These changes do not send a message or issue a refund. Google Calendar opens a separate event draft; review and save it there. Rescheduling or cancelling here does not update that calendar copy.</p>`,
+        `<h3>${esc(a.client_name)}</h3><dl class="studio-details"><div><dt>Service</dt><dd>${esc(a.service_name)}</dd></div><div><dt>When · Toronto</dt><dd>${dateLabel(torontoDate(new Date(a.start_at)))} · ${esc(time(a.start_at))}–${esc(time(a.end_at))}</dd></div><div><dt>${a.repair_of ? "Price" : "Saved service price"}</dt><dd>${a.repair_of ? "Free repair" : money(a.price_cents)}</dd></div>${a.repair_of ? "" : `<div><dt>Paid</dt><dd>${a.paid_cents ? `${money(a.paid_cents)}${a.paid_cents < a.price_cents ? ` of ${money(a.price_cents)}` : ""}` : "Not paid yet"}</dd></div>`}<div><dt>Notes</dt><dd>${esc(a.notes || "No notes yet.")}</dd></div></dl>${badge(a.status)}<div class="studio-actions">${a.phone ? `<a class="studio-button studio-button--light" href="tel:${esc(a.phone)}">Call client</a><a class="studio-button studio-button--light" href="sms:${esc(a.phone)}">Text client</a>` : ""}${calendarLink?`<a class="studio-button studio-button--light" href="${esc(calendarLink)}" target="_blank" rel="noopener noreferrer">${icon("calendar-plus")} Add to Google Calendar</a>`:''}${button("Reschedule", "appointment", id, true)}${a.repair_of ? "" : button("Record payment", "payment", id, true)}${repairOpen(a) ? button(`Free repair · until ${dateLabel(torontoDate(new Date(a.start_at + 7 * 86400000)))}`, "repair", id, true) : ""}</div>${a.repairs ? `<p class="studio-muted">Free repair booked for this visit.</p>` : ""}<form class="studio-form" data-command="appointment.status" style="margin-top:20px">${hidden(a)}<label>Status<select name="status">${["confirmed", "completed", "cancelled", "no-show"].map((s) => `<option ${s === a.status ? "selected" : ""}>${s}</option>`).join("")}</select></label><p class="studio-form-error" role="alert"></p><button class="studio-button">Save status</button></form><p class="studio-muted" style="margin-top:16px">These changes do not send a message or issue a refund. Google Calendar opens a separate event draft; review and save it there. Rescheduling or cancelling here does not update that calendar copy.</p>`,
       );
       return;
     }
@@ -563,6 +613,16 @@ export async function startStudio() {
       );
       return;
     }
+    if (kind === "repair" && appointment) {
+      show(
+        "Book a free repair",
+        form(
+          "repair.book",
+          `<p class="studio-notice">Free within a week of the ${dateLabel(torontoDate(new Date(appointment.start_at)))} visit. No charge is added.</p><input type="hidden" name="appointmentId" value="${esc(id)}"/><div class="studio-form-grid">${field("Date · Toronto", "date", torontoDate(), "date", "required")}${field("Start · Toronto", "time", "10:00", "time", "required")}</div><label>Length<select name="duration"><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60" selected>1 hour</option></select></label>`,
+        ),
+      );
+      return;
+    }
     if (kind === "payment" && appointment) {
       show(
         "Record a payment received",
@@ -590,9 +650,17 @@ export async function startStudio() {
     }
     if (kind === "lead" && lead) {
       const l = lead;
+      const open = l.preferredDate && ["pending", "contacted"].includes(l.status);
+      const past = isPast(l);
+      const priceField = field("Price · CAD before tax", "price", "", "text", 'inputmode="decimal" maxlength="8" placeholder="Leave blank to use the estimate"');
+      const resolve = !open
+        ? ""
+        : past
+          ? `<form class="studio-form" data-command="request.resolve"><input type="hidden" name="leadId" value="${esc(id)}"/><p class="studio-notice">This date has passed and it was never confirmed here. What happened?</p>${priceField}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button" name="outcome" value="attended">Came in</button><button class="studio-button studio-button--light" name="outcome" value="no-show">No-show</button><button class="studio-button studio-button--light" name="outcome" value="not-booked">Never booked</button></div></form>`
+          : `<form class="studio-form" data-command="request.resolve"><input type="hidden" name="leadId" value="${esc(id)}"/>${priceField}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button" name="outcome" value="confirm">Confirm booking</button><button class="studio-button studio-button--light" name="outcome" value="not-booked">Can't take it</button></div><p class="studio-muted">Confirm adds the client and the appointment for you. Can't take it frees the day. Neither one messages the client.</p></form>`;
       show(
-        "Appointment enquiry",
-        `<h3>${esc(l.name)}</h3>${badge(l.status)}${l.preferredDate ? `<p class="studio-notice">Requested: ${dateLabel(l.preferredDate)} · ${esc(l.preferredTime)} Toronto · two-hour block. Confirm details with the client. Decline the request to reopen the day; archiving does not cancel it.</p>` : ""}<p style="margin-top:12px">${esc(l.notes || "No client note.")}</p><section data-enquiry-details aria-label="Service and inspiration"></section><p class="studio-muted">Source: ${esc(l.leadSource || "unknown")} · Prefers a ${l.contactMethod === "call" ? "call" : "text"} back</p><div class="studio-actions">${l.phone ? `<a class="studio-button studio-button--light" href="tel:${esc(l.phone)}">Call</a><a class="studio-button studio-button--light" href="sms:${esc(l.phone)}">Text client</a>` : ""}${button("Create booking", "convert", id)}${button("Add as client", "lead-client", id, true)}</div><form class="studio-form" data-lead="${esc(id)}" style="margin-top:24px"><input type="hidden" name="updatedAt" value="${l.updatedAt}"/><label>Status<select name="status">${["pending", "contacted", "confirmed", "declined", "completed"].map((s) => `<option ${s === l.status ? "selected" : ""}>${s}</option>`).join("")}</select></label>${field("Follow-up date", "followUpDate", l.followUpDate || "", "date", 'min="2000-01-01" max="2099-12-31"')}${area("Private staff note", "adminNote", l.adminNote || "", 500)}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button" name="action" value="update">Save enquiry</button><button class="studio-button studio-button--light" name="action" value="${l.archivedAt ? "restore" : "archive"}">${l.archivedAt ? "Restore" : "Archive"}</button></div></form>`,
+        l.preferredDate ? "Booking request" : "Appointment enquiry",
+        `<h3>${esc(l.name)}</h3>${badge(l.status)}${l.preferredDate ? `<p class="studio-notice"><strong>${dateLabel(l.preferredDate)} · ${esc(l.preferredTime)}</strong> · two hours</p>` : ""}<section data-enquiry-details aria-label="Service and inspiration"></section>${l.notes ? `<p style="margin-top:12px">${esc(l.notes)}</p>` : ""}<div class="studio-actions">${l.phone ? `<a class="studio-button studio-button--light" href="tel:${esc(l.phone)}">Call</a><a class="studio-button studio-button--light" href="sms:${esc(l.phone)}">Text</a>` : ""}${l.preferredDate ? "" : button("Create booking", "convert", id)}</div>${resolve}<details style="margin-top:24px"><summary>Notes and follow-up</summary><form class="studio-form" data-lead="${esc(id)}"><input type="hidden" name="updatedAt" value="${l.updatedAt}"/><label>Status<select name="status">${["pending", "contacted", ...(["confirmed", "declined", "completed"].includes(l.status) || !l.preferredDate ? ["confirmed", "declined", "completed"] : [])].map((s) => `<option ${s === l.status ? "selected" : ""}>${s}</option>`).join("")}</select></label>${field("Follow-up date", "followUpDate", l.followUpDate || "", "date", 'min="2000-01-01" max="2099-12-31"')}${area("Private staff note", "adminNote", l.adminNote || "", 500)}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button" name="action" value="update">Save</button><button class="studio-button studio-button--light" name="action" value="${l.archivedAt ? "restore" : "archive"}">${l.archivedAt ? "Restore" : "Archive"}</button></div></form></details>`,
       );
       const details=body.querySelector<HTMLElement>('[data-enquiry-details]');
       if(details){if(demo)details.textContent='Service selections and inspiration appear here for submitted requests.';else void loadBookingEnquiryDetails(details,id);}
@@ -793,6 +861,10 @@ export async function startStudio() {
       });
       leadTotal = leads.length;
       return;
+    } else if (a === "request.resolve") {
+      const l = [...leads, ...(fixture!.attention || [])].find((x) => x.id === raw.leadId);
+      if (l) l.status = raw.outcome === "not-booked" ? "declined" : raw.outcome === "attended" ? "completed" : "confirmed";
+      return;
     } else return;
     const index = collection!.findIndex((r) => r.id === id);
     if (index < 0) collection!.push(row!);
@@ -904,6 +976,7 @@ export async function startStudio() {
     controls.forEach((b) => (b.disabled = true));
     err.textContent = "";
     try {
+      let saved: Record<string, any> | null = null;
       if (f.dataset.lead) {
         raw.action = submit?.value || "update";
         if (demo) {
@@ -913,6 +986,7 @@ export async function startStudio() {
         } else await api(`/api/admin/bookings/${f.dataset.lead}`, raw);
       } else {
         raw.action = f.dataset.command;
+        if (submit?.name && submit.name !== "action") raw[submit.name] = submit.value;
         for (const name of [
           "marketingConsent",
           "photoConsent",
@@ -927,7 +1001,18 @@ export async function startStudio() {
           delete raw.amount;
         }
         if (demo) await demoSave(raw);
-        else await api("/api/admin/studio", raw);
+        else saved = await api("/api/admin/studio", raw);
+      }
+      if (raw.action === "request.resolve" && raw.outcome === "confirm") {
+        const l = [...leads, ...(state.attention || []), ...(state.requestedBlocks || [])].find((x) => x.id === raw.leadId);
+        const first = String(l?.name || "").split(/\s+/)[0];
+        let link = "";
+        if (saved?.clientId)
+          link = await clientLink(String(saved.clientId)).catch(() => "");
+        const msg = `Hi ${first}, you're booked at La La Land Nails on ${l ? dateLabel(l.preferredDate) : ""} at ${l?.preferredTime || ""}. See you then!${link ? ` Your visit details and a quick form: ${link}` : ""}`;
+        show("Booked", `<p class="studio-notice">${esc(l?.name || "The client")} is on your calendar. They haven't been told yet.</p><div class="studio-actions">${l?.phone ? `<a class="studio-button" href="sms:${esc(l.phone)}?&body=${encodeURIComponent(msg)}">Text them</a>` : ""}<button class="studio-link" type="button" data-close>Done</button></div>`);
+        await load();
+        return;
       }
       dialog.close();
       toast(demo ? "Saved in this demo only." : "Saved.");

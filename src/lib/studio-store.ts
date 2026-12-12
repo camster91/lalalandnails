@@ -1,5 +1,8 @@
 import {requestWindow,BookingSlotError} from './booking-availability.ts';
 import {torontoDate} from './crm.ts';
+import {resolveRequest} from './studio-requests.ts';
+import {createClientLink} from './client-portal.ts';
+import {bookRepair} from './studio-repairs.ts';
 import {
   StudioError,
   torontoInstant,
@@ -10,6 +13,12 @@ export async function saveStudioCommand(
   db: D1Database,
   actor: string,
 ) {
+  if (c.action === "request.resolve")
+    return resolveRequest(db, c, actor);
+  if (c.action === "repair.book")
+    return bookRepair(db, c, actor);
+  if (c.action === "client.link")
+    return createClientLink(db, c.clientId, actor);
   const id = c.id ?? crypto.randomUUID(),
     now = Math.max(Date.now(), (c.version ?? 0) + 1);
   let mutation: D1PreparedStatement;
@@ -348,7 +357,7 @@ export async function studioSnapshot(
     .bind(q, q, q)
     .first();
   const appointments = await all(
-    `SELECT a.*,c.name client_name,c.phone,c.email FROM studio_appointments a JOIN studio_clients c ON c.id=a.client_id WHERE a.start_at>=? AND a.start_at<? ORDER BY start_at,id LIMIT 1000`,
+    `SELECT a.*,c.name client_name,c.phone,c.email,(SELECT COALESCE(SUM(p.amount_cents),0) FROM studio_payments p WHERE p.appointment_id=a.id) paid_cents,(SELECT r.original_id FROM studio_repairs r WHERE r.repair_id=a.id) repair_of,(SELECT COUNT(*) FROM studio_repairs r JOIN studio_appointments ra ON ra.id=r.repair_id WHERE r.original_id=a.id AND ra.status!='cancelled') repairs FROM studio_appointments a JOIN studio_clients c ON c.id=a.client_id WHERE a.start_at>=? AND a.start_at<? ORDER BY start_at,id LIMIT 1000`,
     start,
     end,
   );
@@ -375,8 +384,18 @@ export async function studioSnapshot(
     .bind(start, end)
     .first();
 
+  // Clients who came in 3 to 17 weeks ago and have nothing booked: a nudge list, never sent automatically.
+  const dueClients = await all(
+    `SELECT c.id,c.name,c.phone,MAX(a.start_at) last_visit FROM studio_clients c JOIN studio_appointments a ON a.client_id=c.id AND a.status='completed' AND a.price_cents>0
+ WHERE c.archived_at IS NULL AND c.phone IS NOT NULL AND NOT EXISTS(SELECT 1 FROM studio_appointments f WHERE f.client_id=c.id AND f.status='confirmed' AND f.end_at>?)
+ GROUP BY c.id HAVING last_visit<=? AND last_visit>=? ORDER BY last_visit LIMIT 5`,
+    Date.now(),
+    Date.now() - 21 * 86400000,
+    Date.now() - 120 * 86400000,
+  );
   return {
     date,
+    dueClients,
     clients,
     clientCount,
     clientPage: page,

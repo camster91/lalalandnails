@@ -76,6 +76,38 @@ export function parseStudioCommand(raw: Record<string, unknown>) {
   const action = text(raw.action, 40, true);
   const id = raw.id ? uuid(raw.id) : null;
   const version = id ? integer(raw.version, 1, Number.MAX_SAFE_INTEGER) : null;
+  if (action === "request.resolve") {
+    const outcome = String(raw.outcome);
+    if (!["confirm", "attended", "no-show", "not-booked"].includes(outcome))
+      invalid("Choose what happened with this request.");
+    const priceText = text(raw.price, 12);
+    if (priceText && !/^\d{1,4}(\.\d{1,2})?$/.test(priceText))
+      invalid("Enter the price in dollars, like 65 or 65.50.");
+    return {
+      action: "request.resolve" as const,
+      id: null,
+      version: null,
+      leadId: uuid(raw.leadId),
+      outcome: outcome as "confirm" | "attended" | "no-show" | "not-booked",
+      priceCents: priceText ? Math.round(Number(priceText) * 100) : null,
+    };
+  }
+  if (action === "repair.book")
+    return {
+      action: "repair.book" as const,
+      id: null,
+      version: null,
+      appointmentId: uuid(raw.appointmentId),
+      start: torontoInstant(text(raw.date, 10, true), text(raw.time, 5, true)),
+      duration: integer(raw.duration, 15, 120),
+    };
+  if (action === "client.link")
+    return {
+      action: "client.link" as const,
+      id: null,
+      version: null,
+      clientId: uuid(raw.clientId),
+    };
   if (action === "lead.create") {
     const phone = phoneKey(text(raw.phone, 40, true));
     if (!flag(raw.consent)) invalid("Confirm the client asked for a response.");

@@ -2,6 +2,7 @@
 export type Row = { id: string; version: number; [field: string]: any };
 export type Snapshot = {
   date: string;
+  dueClients?: Row[];
   clients: Row[];
   clientCount: { total: number };
   clientPage: number;
