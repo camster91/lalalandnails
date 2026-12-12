@@ -515,7 +515,8 @@ export async function startStudio() {
     if (kind === "appointment" || kind === "convert") {
       if (kind === "appointment" && !id) convertLead = undefined;
       if (kind === "convert") convertLead = lead;
-      if (!state.clients.length || !state.services.some((s) => s.active)) {
+      const booking = appointment;
+      if (!booking && (!state.clients.length || !state.services.some((s) => s.active))) {
         show(
           "Set up your first booking",
           empty(
@@ -527,7 +528,6 @@ export async function startStudio() {
         );
         return;
       }
-      const booking = appointment;
       const choices = [...state.clients];
       if (booking && !choices.some((c) => c.id === booking.client_id))
         choices.push({
@@ -550,7 +550,7 @@ export async function startStudio() {
             select(
               "Service",
               "serviceId",
-              state.services.filter((s) => s.active),
+              state.services.filter((s) => s.active || s.id === booking?.service_id),
               booking?.service_id || "",
             ) +
             `<div class="studio-form-grid">${field("Date · Toronto", "date", booking ? torontoDate(new Date(booking.start_at)) : convertLead?.preferredDate || date, "date", 'required min="2000-01-01" max="2099-12-31"')}${field("Start time · Toronto", "time", booking ? localTime(booking.start_at) : convertLead?.preferredTime || "10:00", "time", "required")}</div>` +

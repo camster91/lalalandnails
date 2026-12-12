@@ -113,3 +113,18 @@ test('the studio API command validates outcome, price and request id', async()=>
  const r=await saveStudioCommand(parseStudioCommand({action:'request.resolve',leadId:id,outcome:'confirm'}),db,'staff');
  assert.ok(r.id);sql.close();
 });
+
+test('a booking made from a request keeps its private service when rescheduled, but new bookings still need an active one', async()=>{
+ const {sql,db}=await database();
+ const day=n=>{const d=new Date(Date.now()+n*864e5);while([0,6].includes(d.getUTCDay()))d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10);};
+ const first=day(14),later=day(21);
+ const id=await request(db,first,'10:00','+14165550123',selection,Date.now());
+ const r=await saveStudioCommand(parseStudioCommand({action:'request.resolve',leadId:id,outcome:'confirm'}),db,'staff');
+ const a=sql.prepare('SELECT * FROM studio_appointments WHERE id=?').get(r.id);
+ assert.equal(sql.prepare('SELECT active FROM studio_services WHERE id=?').get(a.service_id).active,0);
+ await saveStudioCommand(parseStudioCommand({action:'appointment.save',id:a.id,version:a.version,clientId:a.client_id,serviceId:a.service_id,date:later,time:'11:00',notes:'Moved'}),db,'staff');
+ const moved=sql.prepare('SELECT * FROM studio_appointments WHERE id=?').get(a.id);
+ assert.equal(moved.local_date,later);assert.equal(moved.service_id,a.service_id);assert.equal(moved.notes,'Moved');
+ await assert.rejects(saveStudioCommand(parseStudioCommand({action:'appointment.save',clientId:a.client_id,serviceId:a.service_id,date:day(28),time:'10:00'}),db,'staff'),/active client and a configured service/);
+ sql.close();
+});

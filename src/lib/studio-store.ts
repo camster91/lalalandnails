@@ -145,9 +145,9 @@ export async function saveStudioCommand(
     case "appointment.save": {
       const service = await db
         .prepare(
-          "SELECT * FROM studio_services WHERE id=? AND active=1 AND archived_at IS NULL",
+          "SELECT * FROM studio_services WHERE id=? AND archived_at IS NULL AND (active=1 OR id=(SELECT service_id FROM studio_appointments WHERE id=?))",
         )
-        .bind(c.serviceId)
+        .bind(c.serviceId, c.id ?? "")
         .first<{
           name: string;
           duration: number;
