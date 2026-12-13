@@ -78,9 +78,6 @@ export async function resolveRequest(
   } else if (found.archived_at) {
     statements.push(db.prepare('UPDATE studio_clients SET archived_at=NULL,version=? WHERE id=?').bind(version, clientId));
   }
-  // A returning client who gave an email this time: keep it, unless another client already uses it.
-  if (found && email)
-    statements.push(db.prepare("UPDATE studio_clients SET email=? WHERE id=? AND (email IS NULL OR email='') AND NOT EXISTS(SELECT 1 FROM studio_clients WHERE email=?)").bind(email, clientId, email));
 
   // Service: reuse the matching menu item, otherwise keep a private (inactive) one so the menu isn't required.
   const service = await db

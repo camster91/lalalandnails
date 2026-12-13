@@ -5,11 +5,12 @@ import { getD1 } from '../../lib/db';
 import { studioReady } from '../../lib/studio-db';
 import { portalView, saveClientForm } from '../../lib/client-portal';
 import { StudioError } from '../../lib/studio-validation';
+import { sameOrigin } from '../../lib/same-origin';
 import { siteConfig } from '../../data/site';
 import { askBianca } from '../../lib/portal-actions';
 export const prerender = false;
 
-const headers = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' };
+const headers = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'same-origin' };
 for (const [k, v] of Object.entries(headers)) Astro.response.headers.set(k, v);
 const token = Astro.params.token || '';
 let error = '';
@@ -18,7 +19,7 @@ try {
   await studioReady();
   const db = getD1();
   if (Astro.request.method === 'POST') {
-    if (Astro.request.headers.get('origin') !== Astro.url.origin) throw new StudioError('Please reload the page and try again.', 403);
+    if (!sameOrigin(Astro.request, Astro.url.origin)) throw new StudioError('Please reload the page and try again.', 403);
     const data = await Astro.request.formData();
     if (data.get('intent') === 'ask') {
       await askBianca(token, data);
@@ -52,7 +53,7 @@ const money = (c: number) => new Intl.NumberFormat('en-CA', { style: 'currency',
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
-    <meta name="referrer" content="no-referrer" />
+    <meta name="referrer" content="same-origin" />
     <meta name="theme-color" content="#330505" />
     <link rel="icon" href="/brand/submark.svg" type="image/svg+xml" />
     <title>Your visit · {siteConfig.businessName}</title>

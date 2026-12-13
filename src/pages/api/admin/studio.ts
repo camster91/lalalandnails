@@ -148,8 +148,10 @@ async function handle(request: Request) {
         (made ??= createClientLink(db, clientId, staff).then((l) => `${origin}/my/${l.token}`));
       if (text) texted = await textBooked(db, text, String(saved.id), link);
       if (mail) {
-        const row = await db.prepare("SELECT client_id FROM studio_appointments WHERE id=?").bind(String(saved.id)).first<{ client_id: string }>();
-        emailed = await emailVisit(db, mail, String(saved.id), "booked", row ? await link(row.client_id).catch(() => "") : "").catch(() => false);
+        // Only make a page link when there is an email to send it to: a new link replaces the client's old ones.
+        const row = await db.prepare("SELECT a.client_id,c.email FROM studio_appointments a JOIN studio_clients c ON c.id=a.client_id WHERE a.id=?").bind(String(saved.id)).first<{ client_id: string; email: string | null }>();
+        if (row?.email)
+          emailed = await emailVisit(db, mail, String(saved.id), "booked", await link(row.client_id).catch(() => "")).catch(() => false);
       }
     }
     // Bianca moved or cancelled a visit: let the client know by email.

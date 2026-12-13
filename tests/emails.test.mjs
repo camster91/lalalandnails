@@ -154,3 +154,22 @@ test('sign-in emails are limited per network', async()=>{
  assert.equal(await allowSignIn(db,'192.0.2.2',created),true);
  sql.close();
 });
+
+test('a booking form email is never added to an existing client found by phone', async()=>{
+ const {sql,db}=await database();
+ const first=await booked(db,{email:null});
+ const client=sql.prepare('SELECT client_id FROM studio_appointments WHERE id=?').get(first).client_id;
+ await booked(db,{date:'2026-10-27',email:'someone-else@example.com'});
+ assert.equal(sql.prepare('SELECT email FROM studio_clients WHERE id=?').get(client).email,null);
+ sql.close();
+});
+
+test('client page posts are accepted only from this site', async()=>{
+ const {sameOrigin}=await import('../src/lib/same-origin.ts');
+ const post=h=>new Request('https://lalalandnails.ca/my',{method:'POST',headers:h});
+ assert.equal(sameOrigin(post({origin:'https://lalalandnails.ca'}),'https://lalalandnails.ca'),true);
+ assert.equal(sameOrigin(post({origin:'https://evil.example'}),'https://lalalandnails.ca'),false);
+ assert.equal(sameOrigin(post({origin:'null','sec-fetch-site':'same-origin'}),'https://lalalandnails.ca'),true);
+ assert.equal(sameOrigin(post({origin:'null','sec-fetch-site':'cross-site'}),'https://lalalandnails.ca'),false);
+ assert.equal(sameOrigin(post({}),'https://lalalandnails.ca'),false);
+});

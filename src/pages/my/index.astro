@@ -4,16 +4,17 @@ import '../../styles/global.css';
 import { studioReady } from '../../lib/studio-db';
 import { emailSignIn, type SignInResult } from '../../lib/portal-actions';
 import { StudioError } from '../../lib/studio-validation';
+import { sameOrigin } from '../../lib/same-origin';
 import { siteConfig } from '../../data/site';
 export const prerender = false;
 
-const headers = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' };
+const headers = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'same-origin' };
 for (const [k, v] of Object.entries(headers)) Astro.response.headers.set(k, v);
 let result: SignInResult | null = null;
 let error = '';
 if (Astro.request.method === 'POST') {
   try {
-    if (Astro.request.headers.get('origin') !== Astro.url.origin) throw new StudioError('Please reload the page and try again.', 403);
+    if (!sameOrigin(Astro.request, Astro.url.origin)) throw new StudioError('Please reload the page and try again.', 403);
     await studioReady();
     result = await emailSignIn(Astro.request, await Astro.request.formData(), Astro.url.origin);
   } catch (e) {
@@ -28,7 +29,7 @@ if (Astro.request.method === 'POST') {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
-    <meta name="referrer" content="no-referrer" />
+    <meta name="referrer" content="same-origin" />
     <meta name="theme-color" content="#330505" />
     <link rel="icon" href="/brand/submark.svg" type="image/svg+xml" />
     <title>Your visits · {siteConfig.businessName}</title>

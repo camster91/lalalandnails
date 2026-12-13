@@ -1,5 +1,5 @@
 // Server-side actions behind the client pages: email sign-in and change/cancel asks.
-import { env } from 'cloudflare:workers';
+import { env, waitUntil } from 'cloudflare:workers';
 import { getD1 } from './db';
 import { allowSignIn, saveClientAsk, signInLink } from './client-portal';
 import { cleanEmail, emailSettings, mailer, signInMail, clientMail } from './emails';
@@ -17,14 +17,13 @@ export async function emailSignIn(request: Request, data: FormData, origin: stri
   if (!send) return 'off';
   const address = request.headers.get('CF-Connecting-IP') || (import.meta.env.DEV ? 'local-preview' : '');
   if (!address || !(await allowSignIn(db, address))) throw new StudioError('Too many tries today. Please text Bianca for your link.', 429);
-  const link = await signInLink(db, email);
-  if (link) {
-    try {
-      await send(signInMail(email, link.name, `${origin}/my/${link.token}`));
-    } catch {
-      console.error('signin_email_failed');
-    }
-  }
+  // Answer straight away either way, so the reply never shows whether the address is on file.
+  waitUntil(
+    (async () => {
+      const link = await signInLink(db, email);
+      if (link) await send(signInMail(email, link.name, `${origin}/my/${link.token}`));
+    })().catch(() => console.error('signin_email_failed')),
+  );
   return 'sent';
 }
 
