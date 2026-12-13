@@ -1,14 +1,16 @@
 ---
-// Private client page. Reached only through the link Bianca texts; never indexed or cached.
+// Private client page. Reached through the link Bianca texts or an emailed sign-in link; never indexed or cached.
 import '../../styles/global.css';
 import { getD1 } from '../../lib/db';
 import { studioReady } from '../../lib/studio-db';
 import { portalView, saveClientForm } from '../../lib/client-portal';
 import { StudioError } from '../../lib/studio-validation';
+import { sameOrigin } from '../../lib/same-origin';
 import { siteConfig } from '../../data/site';
+import { askBianca } from '../../lib/portal-actions';
 export const prerender = false;
 
-const headers = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' };
+const headers = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'same-origin' };
 for (const [k, v] of Object.entries(headers)) Astro.response.headers.set(k, v);
 const token = Astro.params.token || '';
 let error = '';
@@ -17,8 +19,13 @@ try {
   await studioReady();
   const db = getD1();
   if (Astro.request.method === 'POST') {
-    if (Astro.request.headers.get('origin') !== Astro.url.origin) throw new StudioError('Please reload the page and try again.', 403);
-    await saveClientForm(db, token, await Astro.request.formData());
+    if (!sameOrigin(Astro.request, Astro.url.origin)) throw new StudioError('Please reload the page and try again.', 403);
+    const data = await Astro.request.formData();
+    if (data.get('intent') === 'ask') {
+      await askBianca(token, data);
+      return Astro.redirect(`/my/${token}?asked=1`, 303);
+    }
+    await saveClientForm(db, token, data);
     return Astro.redirect(`/my/${token}?saved=1`, 303);
   }
   view = await portalView(db, token);
@@ -34,6 +41,7 @@ try {
 }
 if (!view && !error) Astro.response.status = 404;
 const saved = Astro.url.searchParams.has('saved') && !error;
+const asked = Astro.url.searchParams.has('asked') && !error;
 const tz = 'America/Toronto';
 const day = (n: number) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric' }).format(n);
 const clock = (n: number) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(n);
@@ -45,7 +53,7 @@ const money = (c: number) => new Intl.NumberFormat('en-CA', { style: 'currency',
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
-    <meta name="referrer" content="no-referrer" />
+    <meta name="referrer" content="same-origin" />
     <meta name="theme-color" content="#330505" />
     <link rel="icon" href="/brand/submark.svg" type="image/svg+xml" />
     <title>Your visit · {siteConfig.businessName}</title>
@@ -56,13 +64,14 @@ const money = (c: number) => new Intl.NumberFormat('en-CA', { style: 'currency',
       {!view ? (
         <section class="my-card">
           <h1>{Astro.response.status === 503 ? 'Please try again soon' : "This link doesn't work anymore"}</h1>
-          <p>{Astro.response.status === 503 ? error : 'Please ask Bianca for a new one.'}</p>
-          <a class="my-button" href="/#booking">Request an appointment</a>
+          <p>{Astro.response.status === 503 ? error : 'Get a new one by email, or ask Bianca.'}</p>
+          <a class="my-button" href="/my">Email me a new link</a>
         </section>
       ) : (
         <>
           <h1>Hi {view.firstName}</h1>
           {saved && <p class="my-notice" role="status">Thanks, Bianca has your answers.</p>}
+          {asked && <p class="my-notice" role="status">Sent. Bianca will get back to you. Your visit stays booked until she does.</p>}
           {error && <p class="my-error" role="alert">{error}</p>}
           <section class="my-card" aria-labelledby="visit-title">
             <h2 id="visit-title">{view.upcoming.length > 1 ? 'Your next visits' : 'Your next visit'}</h2>
@@ -73,15 +82,45 @@ const money = (c: number) => new Intl.NumberFormat('en-CA', { style: 'currency',
                     <strong>{day(v.start_at)}</strong>
                     <span>{clock(v.start_at)} to {clock(v.end_at)}</span>
                     <span>{v.service_name} · {money(v.price_cents)}</span>
+                    {v.asked ? (
+                      <span class="my-muted">You asked to {v.asked} this visit. Bianca will get back to you.</span>
+                    ) : (
+                      <details class="my-notes">
+                        <summary>Change or cancel</summary>
+                        <form method="post" class="my-form">
+                          <input type="hidden" name="intent" value="ask" />
+                          <input type="hidden" name="visit" value={v.id} />
+                          <fieldset class="my-choice">
+                            <legend>What would you like?</legend>
+                            <label class="my-check"><input type="radio" name="kind" value="change" required /> A different day or time</label>
+                            <label class="my-check"><input type="radio" name="kind" value="cancel" /> Cancel this visit</label>
+                          </fieldset>
+                          <label>Anything Bianca should know? <span class="my-muted">Optional</span>
+                            <textarea name="note" maxlength="300" rows="2" placeholder="Days or times that work for you"></textarea>
+                          </label>
+                          <p class="my-muted">Bianca will reply to confirm. Cancelling less than 24 hours before means the deposit isn't refunded.</p>
+                          <button class="my-button" type="submit">Send to Bianca</button>
+                        </form>
+                      </details>
+                    )}
                   </li>
                 ))}
               </ul>
             ) : (
               <p>Nothing booked right now.{view.lastVisit && ` Your last visit was ${day(view.lastVisit)}.`}</p>
             )}
-            <p class="my-muted">Need to change something? Reply to Bianca's text.</p>
             <a class={view.upcoming.length ? 'my-link' : 'my-button'} href="/#booking">Book {view.lastVisit || view.upcoming.length ? 'your next visit' : 'a visit'}</a>
           </section>
+          {view.past.length > 0 && (
+            <section class="my-card" aria-labelledby="past-title">
+              <h2 id="past-title">Past visits</h2>
+              <ul class="my-visits">
+                {view.past.map((v) => (
+                  <li><strong>{day(v.start_at)}</strong><span>{v.service_name}{v.status === 'cancelled' ? ' · Cancelled' : ''}</span></li>
+                ))}
+              </ul>
+            </section>
+          )}
           <section class="my-card" aria-labelledby="form-title">
             <h2 id="form-title">{view.formDone ? 'Your details' : 'Before your first visit'}</h2>
             {view.formDone && <p class="my-muted">You've filled this in. Change anything below and save.</p>}
@@ -120,6 +159,8 @@ const money = (c: number) => new Intl.NumberFormat('en-CA', { style: 'currency',
       .my-form textarea { font: inherit; padding: .65rem .75rem; border: 1px solid #d9c3bc; border-radius: .6rem; background: var(--paper); }
       .my-check { display: flex !important; grid-template-columns: none; gap: .6rem !important; align-items: flex-start; font-weight: 400 !important; }
       .my-check input { width: 1.25rem; height: 1.25rem; margin-top: .2rem; flex: none; }
+      .my-choice { border: 0; padding: 0; margin: 0; display: grid; gap: .5rem; }
+      .my-choice legend { font-weight: 500; margin-bottom: .35rem; }
       .my-notes summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
       .my-button { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 1.4rem; border: 0; border-radius: 999px; background: var(--burgundy); color: #fff; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
       .my-link { display: inline-flex; min-height: 44px; align-items: center; color: var(--burgundy); font-weight: 600; }

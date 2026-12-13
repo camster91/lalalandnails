@@ -1,3 +1,4 @@
+import { emailSchema } from './emails.ts';
 import {capacitySchema} from './booking-availability.ts';
 import {torontoDate} from './crm.ts';
 import {portalSchema} from './client-portal.ts';
@@ -33,6 +34,7 @@ export const studioSchema = [
   ...portalSchema,
   ...repairSchema,
   ...textSchema,
+  ...emailSchema,
   `CREATE TABLE IF NOT EXISTS studio_photos (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, client_id TEXT NOT NULL REFERENCES studio_clients(id), object_key TEXT NOT NULL UNIQUE, content_type TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', archived_at INTEGER)`,
   ...["INSERT", "UPDATE"].map(
     (

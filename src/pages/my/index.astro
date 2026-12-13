@@ -1,0 +1,84 @@
+---
+// Client sign-in: enter the email you booked with and get a link to your private page.
+import '../../styles/global.css';
+import { studioReady } from '../../lib/studio-db';
+import { emailSignIn, type SignInResult } from '../../lib/portal-actions';
+import { StudioError } from '../../lib/studio-validation';
+import { sameOrigin } from '../../lib/same-origin';
+import { siteConfig } from '../../data/site';
+export const prerender = false;
+
+const headers = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'same-origin' };
+for (const [k, v] of Object.entries(headers)) Astro.response.headers.set(k, v);
+let result: SignInResult | null = null;
+let error = '';
+if (Astro.request.method === 'POST') {
+  try {
+    if (!sameOrigin(Astro.request, Astro.url.origin)) throw new StudioError('Please reload the page and try again.', 403);
+    await studioReady();
+    result = await emailSignIn(Astro.request, await Astro.request.formData(), Astro.url.origin);
+  } catch (e) {
+    Astro.response.status = e instanceof StudioError ? e.status : 503;
+    error = e instanceof StudioError ? e.message : 'This page is having trouble right now. Please try again in a few minutes.';
+  }
+}
+---
+<!doctype html>
+<html lang="en-CA">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="same-origin" />
+    <meta name="theme-color" content="#330505" />
+    <link rel="icon" href="/brand/submark.svg" type="image/svg+xml" />
+    <title>Your visits · {siteConfig.businessName}</title>
+  </head>
+  <body class="my">
+    <main id="main" class="my-main">
+      <p class="my-brand">{siteConfig.businessName}</p>
+      <h1>Your visits</h1>
+      {result === 'sent' ? (
+        <section class="my-card" role="status">
+          <h2>Check your email</h2>
+          <p>If that email is on file, we've sent you a link to your page. It works for 7 days.</p>
+          <p class="my-muted">Nothing there? Check your junk folder, or text Bianca.</p>
+        </section>
+      ) : result === 'off' ? (
+        <section class="my-card" role="status">
+          <h2>Ask Bianca for your link</h2>
+          <p>Email sign-in isn't set up yet. Text Bianca and she'll send you your link.</p>
+        </section>
+      ) : (
+        <section class="my-card">
+          <p>See your upcoming and past visits, and ask to change or cancel. Enter the email you booked with and we'll send you a link. No password needed.</p>
+          {error && <p class="my-error" role="alert">{error}</p>}
+          <form method="post" class="my-form">
+            <label>Email
+              <input name="email" type="email" autocomplete="email" maxlength="120" required />
+            </label>
+            <button class="my-button" type="submit">Email me a link</button>
+          </form>
+        </section>
+      )}
+      <p class="my-muted my-foot"><a class="my-link" href="/#booking">Request an appointment</a></p>
+    </main>
+    <style>
+      .my { background: var(--paper); }
+      .my-main { max-width: 34rem; margin: 0 auto; padding: 2rem 1.1rem 3rem; }
+      .my-brand { font-family: var(--serif); font-size: 1.1rem; margin: 0 0 1.5rem; }
+      .my h1 { font-family: var(--serif); font-size: clamp(2.2rem, 8vw, 3rem); margin: 0 0 1.25rem; }
+      .my h2 { font-family: var(--serif); font-size: 1.5rem; margin: 0 0 .75rem; }
+      .my-card { background: #fff; border: 1px solid #ead9d3; border-radius: var(--radius); padding: 1.25rem; margin-bottom: 1rem; }
+      .my-muted { color: #6f5555; font-size: .95rem; }
+      .my-error { background: #fde8e8; color: #7a1010; padding: .75rem 1rem; border-radius: .75rem; }
+      .my-form { display: grid; gap: 1rem; }
+      .my-form label { display: grid; gap: .35rem; font-weight: 500; }
+      .my-form input { font: inherit; min-height: 48px; padding: .65rem .75rem; border: 1px solid #d9c3bc; border-radius: .6rem; background: var(--paper); }
+      .my-button { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 1.4rem; border: 0; border-radius: 999px; background: var(--burgundy); color: #fff; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+      .my-link { display: inline-flex; min-height: 44px; align-items: center; color: var(--burgundy); font-weight: 600; }
+      .my-foot { text-align: center; margin-top: 1.5rem; }
+      .my :focus-visible { outline: 3px solid var(--plum); outline-offset: 2px; }
+    </style>
+  </body>
+</html>

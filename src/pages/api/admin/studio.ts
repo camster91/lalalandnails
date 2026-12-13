@@ -14,7 +14,9 @@ import {
 } from "../../../lib/studio-validation";
 import { torontoDate } from "../../../lib/crm";
 import { sendTestText, saveTextSettings, textBooked, textEnv, textSender, textSettingsView, turnOffTexts } from "../../../lib/texts";
-import { createClientLink } from "../../../lib/client-portal";
+import { createClientLink, markAskDone, openAsks } from "../../../lib/client-portal";
+import { emailSettings, emailVisit, mailer, saveEmailSettings, sendTestEmail } from "../../../lib/emails";
+import { env } from "cloudflare:workers";
 export const prerender = false;
 async function handle(request: Request) {
   const json = (data: unknown, status = 200) =>
@@ -58,16 +60,20 @@ async function handle(request: Request) {
       const sources = await getD1().prepare("SELECT COALESCE(lead_source,'unknown') source,COUNT(*) total,SUM(CASE WHEN EXISTS(SELECT 1 FROM studio_appointments a WHERE a.lead_id=b.id AND a.status!='cancelled') THEN 1 ELSE 0 END) converted FROM booking_requests b GROUP BY COALESCE(lead_source,'unknown') ORDER BY total DESC").all();
       const requestedBlocks=await getD1().prepare("SELECT id,name,phone,notes,status,contact_method contactMethod,preferred_date preferredDate,preferred_time preferredTime,updated_at updatedAt,lead_source leadSource FROM booking_requests WHERE requested_start IS NOT NULL AND capacity_released=0 AND status!='declined' AND preferred_date LIKE ? ORDER BY preferred_date").bind(date.slice(0,7)+'-%').all();
       const texts = await textSettingsView(getD1());
+      const emails = await emailSettings(getD1());
+      const asks = await openAsks(getD1());
       return json({
         ...data,
         texts,
+        emails,
+        asks,
         requestedBlocks: requestedBlocks.results,
         sources: sources.results,
         counts,
         staff: access.user.email,
         integrations: {
           payments: false,
-          email: false,
+          email: emails.on,
           sms: texts.on,
           photos: false,
         },
@@ -110,18 +116,50 @@ async function handle(request: Request) {
       else throw new StudioError("Invalid request.");
       return json({ ok: true });
     }
+    if (typeof raw.action === "string" && raw.action.startsWith("emails.")) {
+      await studioReady();
+      if (raw.action === "emails.save") await saveEmailSettings(getD1(), raw, staff);
+      else if (raw.action === "emails.test") await sendTestEmail(mailer(await emailSettings(getD1()), env.BOOKING_EMAIL), raw.to);
+      else throw new StudioError("Invalid request.");
+      return json({ ok: true });
+    }
+    if (raw.action === "ask.done") {
+      await studioReady();
+      await markAskDone(getD1(), raw.id, staff);
+      return json({ ok: true });
+    }
     const command = parseStudioCommand(raw);
     await studioReady();
-    const saved = await saveStudioCommand(command, getD1(), staff);
-    // When texts are on, a newly confirmed request texts the client right away.
-    const text = textSender(await textEnv(getD1()));
+    const db = getD1();
+    const before =
+      command.action === "appointment.save" && command.id
+        ? await db.prepare("SELECT start_at FROM studio_appointments WHERE id=?").bind(command.id).first<{ start_at: number }>()
+        : null;
+    const saved = await saveStudioCommand(command, db, staff);
+    const text = textSender(await textEnv(db));
+    const mail = mailer(await emailSettings(db), env.BOOKING_EMAIL);
     let texted = false;
-    if (text && command.action === "request.resolve" && command.outcome === "confirm" && !("already" in saved && saved.already) && saved.id) {
+    let emailed = false;
+    // A newly confirmed request: text and email the client, with one private page link for both.
+    if (command.action === "request.resolve" && command.outcome === "confirm" && !("already" in saved && saved.already) && saved.id) {
       const origin = new URL(request.url).origin;
-      texted = await textBooked(getD1(), text, String(saved.id), async (clientId) =>
-        `${origin}/my/${(await createClientLink(getD1(), clientId, staff)).token}`);
+      let made: Promise<string> | null = null;
+      const link = (clientId: string) =>
+        (made ??= createClientLink(db, clientId, staff).then((l) => `${origin}/my/${l.token}`));
+      if (text) texted = await textBooked(db, text, String(saved.id), link);
+      if (mail) {
+        // Only make a page link when there is an email to send it to: a new link replaces the client's old ones.
+        const row = await db.prepare("SELECT a.client_id,c.email FROM studio_appointments a JOIN studio_clients c ON c.id=a.client_id WHERE a.id=?").bind(String(saved.id)).first<{ client_id: string; email: string | null }>();
+        if (row?.email)
+          emailed = await emailVisit(db, mail, String(saved.id), "booked", await link(row.client_id).catch(() => "")).catch(() => false);
+      }
     }
-    return json({ ok: true, ...saved, texted });
+    // Bianca moved or cancelled a visit: let the client know by email.
+    if (mail && command.action === "appointment.save" && command.id && before && before.start_at !== command.start)
+      emailed = await emailVisit(db, mail, command.id, "changed").catch(() => false);
+    if (mail && command.action === "appointment.status" && command.id && command.status === "cancelled")
+      emailed = await emailVisit(db, mail, command.id, "cancelled").catch(() => false);
+    return json({ ok: true, ...saved, texted, emailed });
   } catch (error) {
     if (error instanceof StudioError)
       return json({ error: error.message }, error.status);

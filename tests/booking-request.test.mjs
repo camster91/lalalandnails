@@ -107,3 +107,20 @@ test('a new request texts Bianca when texts are on, and a text failure never los
  assert.equal(second.sql.prepare('SELECT count(*) n FROM booking_requests').get().n,1);assert.equal(second.sent.length,1);
  assert.equal(sql.prepare('SELECT count(*) n FROM booking_requests').get().n,1);
 });
+
+test('an optional email is checked, saved and gets a request-received email', async()=>{
+ const {sql,dependencies}=await setup();
+ const bad=await handleBookingRequest(request({email:'not an email'},false),dependencies);
+ assert.equal(bad.status,400);assert.ok((await bad.json()).errors.email);
+ const mails=[];
+ const ok=await handleBookingRequest(request({email:'Fictional@Example.com'},false),{...dependencies,clientMail:async m=>{mails.push(m);}});
+ assert.equal(ok.status,201);
+ assert.equal(sql.prepare('SELECT email FROM booking_requests').get().email,'fictional@example.com');
+ assert.equal(mails.length,1);assert.equal(mails[0].to,'fictional@example.com');assert.match(mails[0].text,/not booked yet|confirm/i);
+ sql.close();
+});
+test('a failed request-received email never loses the request', async()=>{
+ const {sql,dependencies}=await setup();
+ const ok=await handleBookingRequest(request({email:'fictional@example.com'},false),{...dependencies,clientMail:async()=>{throw Error('down');}});
+ assert.equal(ok.status,201);assert.equal(sql.prepare('SELECT count(*) n FROM booking_requests').get().n,1);sql.close();
+});
