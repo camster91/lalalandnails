@@ -32,11 +32,12 @@ const zone = 'America/Toronto';
 export const dayLabel = (at: number) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: zone, weekday: 'short', month: 'short', day: 'numeric' }).format(at);
 export const timeLabel = (at: number) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(at).replace(/\.$/, '');
+  new Intl.DateTimeFormat('en-CA', { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(at);
+const stop = (s: string) => (s.endsWith('.') ? s : `${s}.`);
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || 'there';
 
 export const bookedText = (name: string, at: number, link: string) =>
-  `Hi ${firstName(name)}, you're booked at La La Land Nails on ${dayLabel(at)} at ${timeLabel(at)}. See you then!${link ? ` Your visit details and a quick form: ${link}` : ''}`;
+  `Hi ${firstName(name)}, you're booked at La La Land Nails on ${dayLabel(at)} at ${stop(timeLabel(at))} See you then!${link ? ` Your visit details and a quick form: ${link}` : ''}`;
 export const reminderText = (name: string, at: number) =>
   `Hi ${firstName(name)}, see you tomorrow at ${timeLabel(at)} at La La Land Nails. If you need to change it, just let Bianca know.`;
 

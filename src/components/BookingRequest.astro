@@ -66,6 +66,13 @@ import { pricingDraft } from '../data/pricing';
     <p class="field-hint" id="contact-hint">Canadian or US number, including area code. Use a mobile number for a text back.</p>
 
     <label>
+      Email <span class="field-optional">Optional</span>
+      <input name="email" type="email" autocomplete="email" maxlength="120" aria-describedby="email-hint email-error" />
+    </label>
+    <span id="email-error" class="field-error" data-field-error="email"></span>
+    <p class="field-hint" id="email-hint">For your booking emails and your private client page.</p>
+
+    <label>
       How should we get back to you? <span aria-hidden="true">*</span>
       <select name="contactMethod" required aria-describedby="contactMethod-error">
         <option value="text">Text me</option>

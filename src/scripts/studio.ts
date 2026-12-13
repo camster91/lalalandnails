@@ -142,6 +142,11 @@ export async function startStudio() {
     const today = torontoDate();
     return l.preferredDate < today || (l.preferredDate === today && (l.preferredTime || "00:00") <= localTime(Date.now()));
   };
+  function askRow(a: NonNullable<Snapshot["asks"]>[number]) {
+    const when = `${dateLabel(torontoDate(new Date(a.startAt)))} · ${esc(a.service)}`;
+    const reach = a.phone ? `<a class="studio-link" href="tel:${esc(a.phone)}">Call</a> <a class="studio-link" href="sms:${esc(a.phone)}">Text</a>` : a.email ? `<a class="studio-link" href="mailto:${esc(a.email)}">Email</a>` : "";
+    return `<div class="studio-row"><span class="studio-initials">${icon("chat-circle")}</span><div class="studio-row-main"><span class="studio-eyebrow">Asked to ${a.kind === "cancel" ? "cancel" : "change"}</span><br/><strong>${esc(a.name)}</strong><p>${when}${a.note ? ` · “${esc(a.note)}”` : ""}</p><p>${reach}</p></div><form data-command="ask.done"><input type="hidden" name="id" value="${esc(a.id)}"/><p class="studio-form-error" role="alert"></p><button class="studio-button studio-button--light" type="submit">Done</button></form></div>`;
+  }
   function leadRow(l: Row) {
     const when = l.preferredDate ? `${dateLabel(l.preferredDate)} · ${esc(l.preferredTime)}` : "";
     const label = l.status !== "pending" ? "Follow-up" : l.preferredDate ? (isPast(l) ? "Past date · sort this out" : "Booking request") : "New enquiry";
@@ -173,6 +178,7 @@ export async function startStudio() {
       main.innerHTML =
         head(`${greeting}, Bianca`, dateLabel(date)) +
         `<div class="studio-stats"><div class="studio-stat"><strong>${todays.length}</strong><span>appointments</span></div><div class="studio-stat"><strong>${state.counts.new_enquiries || 0}</strong><span>new enquiries</span></div><div class="studio-stat"><strong>${state.counts.follow_ups || 0}</strong><span>follow-ups</span></div></div><div class="studio-two-col"><section class="studio-section">${sectionHead("Today’s appointments", button("Add booking", "appointment"))}<div class="studio-date-strip"><span>${icon("calendar-blank")} ${dateLabel(date)}</span><span>${todays.length} booked</span></div>${todays.length ? todays.map(appointmentRow).join("") : empty("A little room in your day", "Add a booking or block time to organise your schedule.", button("Open calendar", "calendar-link", "", true))}</section><section class="studio-section studio-attention">${sectionHead("Needs your attention", '<a class="studio-link" data-page="enquiries" href="#enquiries">View all</a>')}${
+          (state.asks || []).map(askRow).join("") +
           (state.attention || leads)
             .filter(
               (l) => !["completed", "declined", "confirmed"].includes(l.status),
@@ -310,7 +316,8 @@ export async function startStudio() {
     return (
       head("Studio settings", "Secure workspace · America/Toronto · CAD") +
       `<div class="studio-setting"><h3>Texts</h3><p>${state.texts?.on ? `On. Clients get a text when you confirm a booking and a reminder the evening before. Sent from ${esc(state.texts.from)}.${state.texts.alertPhone ? ` New requests are texted to ${esc(state.texts.alertPhone)}.` : ""}` : "Off. Add your Twilio details to text clients automatically."}</p><div class="studio-actions">${button(state.texts?.on ? "Text settings" : "Set up texts", "texts", "", true)}</div></div>` +
-      `<div class="studio-setting"><h3>Staff access</h3><p>Signed in as ${esc(state.staff)}. Staff access is controlled by Cloudflare Access.</p><div class="studio-actions"><a class="studio-link" href="/" target="_blank" rel="noopener">View website</a><a class="studio-link" href="/cdn-cgi/access/logout">Sign out</a></div></div><div class="studio-setting"><h3>Calendar subscription</h3><p>Subscribe to your private hosted calendar in Google Calendar, Apple Calendar or Outlook. Appointments, reschedules, cancellations and blocked time update when your calendar app refreshes. Client names, contact details and private notes are excluded.</p>${button("Manage calendar feed", "calendar-feed", "", true)}</div><div class="studio-setting"><h3>Online booking & availability</h3><p>Clients can request two-hour blocks Monday–Friday, 10 a.m.–3 p.m. Toronto time. One appointment or held request per day. Decline a request to release its day; archiving does not cancel it. Bianca confirms the service, price and visit details.</p></div><div class="studio-setting"><h3>Payments & deposits · Not connected</h3><p>Record payments already received on an appointment. Stripe checkout, deposits and refunds require the salon’s Stripe account, credentials, deposit rules and a verified webhook. No charge is made here.</p></div><div class="studio-setting"><h3>Reminders & review requests · Not active</h3><p>Appointment reminders, delivery tracking and review requests require a verified sender and approved templates. SMS also needs a provider and client consent. Follow-up dates create staff tasks only.</p></div><div class="studio-setting"><h3>Private client photos · Storage needed</h3><p>Photo consent is recorded in client profiles. Image uploads require a private storage binding and retention settings; no client photos are placed in the public site.</p></div><div class="studio-setting"><h3>Export & recovery</h3><p>Download a private JSON export of the studio tables. Keep it secure; it may contain client information. Export does not change records.</p>${button("Export records (no image files)", "export", "", true)} ${button("Archived records", "archived-records", "", true)}<p class="studio-muted">The JSON export includes service selections, estimates, inspiration links and image metadata, but excludes image files. It is not a complete database backup or tested restore. Cloudflare D1 recovery and a restore rehearsal remain part of launch verification.</p></div><div class="studio-setting"><h3>Recent activity</h3>${
+      `<div class="studio-setting"><h3>Emails</h3><p>${state.emails?.on ? `On. Clients who give an email get one when they request, when you confirm, change or cancel, and a reminder the day before. They can also sign in at /my to see their visits. Replies go to ${esc(state.emails.replyTo)}.` : "Off. Turn on to email clients about their bookings and let them sign in to see their visits."}</p><div class="studio-actions">${button(state.emails?.on ? "Email settings" : "Set up emails", "emails", "", true)}</div></div>` +
+      `<div class="studio-setting"><h3>Staff access</h3><p>Signed in as ${esc(state.staff)}. Staff access is controlled by Cloudflare Access.</p><div class="studio-actions"><a class="studio-link" href="/" target="_blank" rel="noopener">View website</a><a class="studio-link" href="/cdn-cgi/access/logout">Sign out</a></div></div><div class="studio-setting"><h3>Calendar subscription</h3><p>Subscribe to your private hosted calendar in Google Calendar, Apple Calendar or Outlook. Appointments, reschedules, cancellations and blocked time update when your calendar app refreshes. Client names, contact details and private notes are excluded.</p>${button("Manage calendar feed", "calendar-feed", "", true)}</div><div class="studio-setting"><h3>Online booking & availability</h3><p>Clients can request two-hour blocks Monday–Friday, 10 a.m.–3 p.m. Toronto time. One appointment or held request per day. Decline a request to release its day; archiving does not cancel it. Bianca confirms the service, price and visit details.</p></div><div class="studio-setting"><h3>Payments & deposits · Not connected</h3><p>Record payments already received on an appointment. Stripe checkout, deposits and refunds require the salon’s Stripe account, credentials, deposit rules and a verified webhook. No charge is made here.</p></div><div class="studio-setting"><h3>Reminders & review requests</h3><p>Day-before reminders go out by text and email once you turn those on above, only to clients with a confirmed booking. Review requests are not sent automatically. Follow-up dates create staff tasks only.</p></div><div class="studio-setting"><h3>Private client photos · Storage needed</h3><p>Photo consent is recorded in client profiles. Image uploads require a private storage binding and retention settings; no client photos are placed in the public site.</p></div><div class="studio-setting"><h3>Export & recovery</h3><p>Download a private JSON export of the studio tables. Keep it secure; it may contain client information. Export does not change records.</p>${button("Export records (no image files)", "export", "", true)} ${button("Archived records", "archived-records", "", true)}<p class="studio-muted">The JSON export includes service selections, estimates, inspiration links and image metadata, but excludes image files. It is not a complete database backup or tested restore. Cloudflare D1 recovery and a restore rehearsal remain part of launch verification.</p></div><div class="studio-setting"><h3>Recent activity</h3>${
         state.activity
           .slice(0, 12)
           .map(
@@ -447,6 +454,22 @@ export async function startStudio() {
               .join("") ||
             '<p class="studio-muted">No appointments saved yet.</p>';
       }
+      return;
+    }
+    if (kind === "emails") {
+      const m = state.emails;
+      show(
+        "Emails",
+        `<p class="studio-muted">Emails come from bookings@lalalandnails.ca. Client replies go to the address below.</p>` +
+          form(
+            "emails.save",
+            check("Email clients about their bookings", "on", !!m?.on) +
+              field("Send client replies to", "replyTo", m?.replyTo || "", "email", 'placeholder="you@example.com"'),
+          ) +
+          (m?.on
+            ? `<form class="studio-form" data-command="emails.test">${field("Send a test email to", "to", m.replyTo || "", "email", "required")}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button studio-button--light" type="submit">Send test email</button></div></form>`
+            : ""),
+      );
       return;
     }
     if (kind === "texts") {
@@ -1016,6 +1039,8 @@ export async function startStudio() {
           raw[name] = !!f.querySelector<HTMLInputElement>(
             `[name=${name}]:checked`,
           );
+        if (raw.action === "emails.save")
+          raw.on = !!f.querySelector<HTMLInputElement>("[name=on]:checked");
         if (raw.action === "payment.record") {
           raw.amountCents = Math.round(Number(raw.amount) * 100);
           delete raw.amount;
@@ -1025,8 +1050,9 @@ export async function startStudio() {
       }
       if (raw.action === "request.resolve" && raw.outcome === "confirm") {
         const l = [...leads, ...(state.attention || []), ...(state.requestedBlocks || [])].find((x) => x.id === raw.leadId);
-        if (saved?.texted) {
-          show("Booked", `<p class="studio-notice">${esc(l?.name || "The client")} is on your calendar. We texted them the booking and their private page link.</p><div class="studio-actions"><button class="studio-link" type="button" data-close>Done</button></div>`);
+        if (saved?.texted || saved?.emailed) {
+          const how = saved?.texted && saved?.emailed ? "texted and emailed" : saved?.texted ? "texted" : "emailed";
+          show("Booked", `<p class="studio-notice">${esc(l?.name || "The client")} is on your calendar. We ${how} them the booking and their private page link.</p><div class="studio-actions"><button class="studio-link" type="button" data-close>Done</button></div>`);
           await load();
           return;
         }
@@ -1040,7 +1066,7 @@ export async function startStudio() {
         return;
       }
       dialog.close();
-      toast(demo ? "Saved in this demo only." : raw.action === "texts.test" ? "Test text sent." : raw.action === "texts.off" ? "Texts are off." : "Saved.");
+      toast(demo ? "Saved in this demo only." : raw.action === "texts.test" ? "Test text sent." : raw.action === "texts.off" ? "Texts are off." : raw.action === "emails.test" ? "Test email sent." : raw.action === "ask.done" ? "Marked as done." : "Saved.");
       await load();
     } catch (e) {
       err.textContent = (e as Error).message;

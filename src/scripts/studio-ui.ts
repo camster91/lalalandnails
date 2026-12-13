@@ -22,6 +22,8 @@ export type Snapshot = {
   staff: string;
   integrations: Record<string, boolean>;
   texts?: { on: boolean; sid: string; hasToken: boolean; from: string; alertPhone: string };
+  emails?: { on: boolean; replyTo: string };
+  asks?: { id: string; kind: string; note: string; createdAt: string; startAt: string; service: string; name: string; phone: string; email: string }[];
 };
 export const pages = [
   ["today", "Today", "house"],

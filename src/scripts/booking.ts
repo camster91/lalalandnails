@@ -60,10 +60,10 @@ export function startBooking() {
   };
   const showErrors = (errors: Record<string,string>) => {
     let first: HTMLElement | null = null;
-    const priority=['preferredDate','preferredTime','package','inspirationLinks','inspirationImages','name','phone','contactMethod','consent'];
+    const priority=['preferredDate','preferredTime','package','inspirationLinks','inspirationImages','name','phone','email','contactMethod','consent'];
     for (const name of priority.filter(n=>n in errors)) {
       const message=errors[name];
-      if (!["preferredDate","preferredTime","name","phone","contactMethod","consent","package","inspirationLinks","inspirationImages"].includes(name)) continue;
+      if (!["preferredDate","preferredTime","name","phone","email","contactMethod","consent","package","inspirationLinks","inspirationImages"].includes(name)) continue;
       const field=form.elements.namedItem(name);
       const hint=form.querySelector<HTMLElement>(`[data-field-error="${name}"]`);
       if (hint) hint.textContent=message;
