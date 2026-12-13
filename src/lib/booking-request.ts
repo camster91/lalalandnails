@@ -6,7 +6,7 @@ import {normalizePhone,recentPhoneSql} from './phone.ts';
 import {allowBookingRequest} from './booking-rate-limit.ts';
 import {leadSource} from './lead-source.ts';
 export type BookingNotification={from:{email:string;name:string};to:string;subject:string;text:string;html:string};
-type Dependencies={db:D1Database;ready:()=>Promise<void>;send:(message:BookingNotification)=>Promise<void>;allowDraft:boolean};
+type Dependencies={db:D1Database;ready:()=>Promise<void>;send:(message:BookingNotification)=>Promise<void>;allowDraft:boolean;alert?:(text:string)=>Promise<void>};
 const CONTACT_METHODS=new Set(['call','text']);
 export async function handleBookingRequest(request:Request,dependencies:Dependencies){
   try {
@@ -87,6 +87,14 @@ export async function handleBookingRequest(request:Request,dependencies:Dependen
       });
     } catch {
       console.error('booking_email_failed', { requestId: id });
+    }
+    // A short text to Bianca, only when texts are switched on.
+    if (dependencies.alert) {
+      try {
+        await dependencies.alert(`New booking request: ${name}, ${preferredDate} at ${preferredTime}, ${selection!.serviceName}. Review it at https://lalalandnails.ca/admin`);
+      } catch {
+        console.error('booking_alert_failed', { requestId: id });
+      }
     }
 
     return json({

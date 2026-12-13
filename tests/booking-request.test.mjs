@@ -97,3 +97,13 @@ test('only one confirmed save signals a lead, without passing booking data', asy
    assert.deepEqual(events, [[]]);
  } finally { sql.close(); }
 });
+
+test('a new request texts Bianca when texts are on, and a text failure never loses the request', async()=>{
+ const {sql,dependencies}=await setup();const alerts=[];
+ assert.equal((await handleBookingRequest(request(),{...dependencies,alert:async t=>{alerts.push(t);}})).status,201);
+ assert.equal(alerts.length,1);assert.match(alerts[0],/^New booking request: Fictional QA client, .* at 10:00, .*lalalandnails\.ca\/admin$/);
+ const second=await setup();
+ assert.equal((await handleBookingRequest(request(),{...second.dependencies,alert:async()=>{throw Error('down');}})).status,201);
+ assert.equal(second.sql.prepare('SELECT count(*) n FROM booking_requests').get().n,1);assert.equal(second.sent.length,1);
+ assert.equal(sql.prepare('SELECT count(*) n FROM booking_requests').get().n,1);
+});

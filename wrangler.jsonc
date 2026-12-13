@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "lalalandnails",
+  "main": "./src/worker.ts",
   "compatibility_date": "2026-08-23",
   "compatibility_flags": [
     "nodejs_compat"
@@ -34,6 +35,10 @@
       "name": "BOOKING_EMAIL"
     }
   ],
+  // 23:00 UTC is 6 p.m. Toronto in winter, 7 p.m. in summer: the evening-before reminder.
+  "triggers": {
+    "crons": ["0 23 * * *"]
+  },
   "previews": {
     "kv_namespaces": [
       {

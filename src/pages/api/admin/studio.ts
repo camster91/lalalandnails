@@ -13,6 +13,8 @@ import {
   StudioError,
 } from "../../../lib/studio-validation";
 import { torontoDate } from "../../../lib/crm";
+import { sendTestText, saveTextSettings, textBooked, textEnv, textSender, textSettingsView, turnOffTexts } from "../../../lib/texts";
+import { createClientLink } from "../../../lib/client-portal";
 export const prerender = false;
 async function handle(request: Request) {
   const json = (data: unknown, status = 200) =>
@@ -55,8 +57,10 @@ async function handle(request: Request) {
         .first();
       const sources = await getD1().prepare("SELECT COALESCE(lead_source,'unknown') source,COUNT(*) total,SUM(CASE WHEN EXISTS(SELECT 1 FROM studio_appointments a WHERE a.lead_id=b.id AND a.status!='cancelled') THEN 1 ELSE 0 END) converted FROM booking_requests b GROUP BY COALESCE(lead_source,'unknown') ORDER BY total DESC").all();
       const requestedBlocks=await getD1().prepare("SELECT id,name,phone,notes,status,contact_method contactMethod,preferred_date preferredDate,preferred_time preferredTime,updated_at updatedAt,lead_source leadSource FROM booking_requests WHERE requested_start IS NOT NULL AND capacity_released=0 AND status!='declined' AND preferred_date LIKE ? ORDER BY preferred_date").bind(date.slice(0,7)+'-%').all();
+      const texts = await textSettingsView(getD1());
       return json({
         ...data,
+        texts,
         requestedBlocks: requestedBlocks.results,
         sources: sources.results,
         counts,
@@ -64,7 +68,7 @@ async function handle(request: Request) {
         integrations: {
           payments: false,
           email: false,
-          sms: false,
+          sms: texts.on,
           photos: false,
         },
         timezone: "America/Toronto",
@@ -96,12 +100,28 @@ async function handle(request: Request) {
     );
     if (!raw || typeof raw !== "object" || Array.isArray(raw))
       throw new StudioError("Invalid request.");
+    const staff = access.user.email;
+    // Text settings live outside the versioned studio records.
+    if (typeof raw.action === "string" && raw.action.startsWith("texts.")) {
+      await studioReady();
+      if (raw.action === "texts.save") await saveTextSettings(getD1(), raw, staff);
+      else if (raw.action === "texts.off") await turnOffTexts(getD1(), staff);
+      else if (raw.action === "texts.test") await sendTestText(getD1(), raw.to);
+      else throw new StudioError("Invalid request.");
+      return json({ ok: true });
+    }
     const command = parseStudioCommand(raw);
     await studioReady();
-    return json({
-      ok: true,
-      ...(await saveStudioCommand(command, getD1(), access.user.email)),
-    });
+    const saved = await saveStudioCommand(command, getD1(), staff);
+    // When texts are on, a newly confirmed request texts the client right away.
+    const text = textSender(await textEnv(getD1()));
+    let texted = false;
+    if (text && command.action === "request.resolve" && command.outcome === "confirm" && !("already" in saved && saved.already) && saved.id) {
+      const origin = new URL(request.url).origin;
+      texted = await textBooked(getD1(), text, String(saved.id), async (clientId) =>
+        `${origin}/my/${(await createClientLink(getD1(), clientId, staff)).token}`);
+    }
+    return json({ ok: true, ...saved, texted });
   } catch (error) {
     if (error instanceof StudioError)
       return json({ error: error.message }, error.status);

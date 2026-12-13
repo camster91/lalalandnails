@@ -309,6 +309,7 @@ export async function startStudio() {
   function settings() {
     return (
       head("Studio settings", "Secure workspace · America/Toronto · CAD") +
+      `<div class="studio-setting"><h3>Texts</h3><p>${state.texts?.on ? `On. Clients get a text when you confirm a booking and a reminder the evening before. Sent from ${esc(state.texts.from)}.${state.texts.alertPhone ? ` New requests are texted to ${esc(state.texts.alertPhone)}.` : ""}` : "Off. Add your Twilio details to text clients automatically."}</p><div class="studio-actions">${button(state.texts?.on ? "Text settings" : "Set up texts", "texts", "", true)}</div></div>` +
       `<div class="studio-setting"><h3>Staff access</h3><p>Signed in as ${esc(state.staff)}. Staff access is controlled by Cloudflare Access.</p><div class="studio-actions"><a class="studio-link" href="/" target="_blank" rel="noopener">View website</a><a class="studio-link" href="/cdn-cgi/access/logout">Sign out</a></div></div><div class="studio-setting"><h3>Calendar subscription</h3><p>Subscribe to your private hosted calendar in Google Calendar, Apple Calendar or Outlook. Appointments, reschedules, cancellations and blocked time update when your calendar app refreshes. Client names, contact details and private notes are excluded.</p>${button("Manage calendar feed", "calendar-feed", "", true)}</div><div class="studio-setting"><h3>Online booking & availability</h3><p>Clients can request two-hour blocks Monday–Friday, 10 a.m.–3 p.m. Toronto time. One appointment or held request per day. Decline a request to release its day; archiving does not cancel it. Bianca confirms the service, price and visit details.</p></div><div class="studio-setting"><h3>Payments & deposits · Not connected</h3><p>Record payments already received on an appointment. Stripe checkout, deposits and refunds require the salon’s Stripe account, credentials, deposit rules and a verified webhook. No charge is made here.</p></div><div class="studio-setting"><h3>Reminders & review requests · Not active</h3><p>Appointment reminders, delivery tracking and review requests require a verified sender and approved templates. SMS also needs a provider and client consent. Follow-up dates create staff tasks only.</p></div><div class="studio-setting"><h3>Private client photos · Storage needed</h3><p>Photo consent is recorded in client profiles. Image uploads require a private storage binding and retention settings; no client photos are placed in the public site.</p></div><div class="studio-setting"><h3>Export & recovery</h3><p>Download a private JSON export of the studio tables. Keep it secure; it may contain client information. Export does not change records.</p>${button("Export records (no image files)", "export", "", true)} ${button("Archived records", "archived-records", "", true)}<p class="studio-muted">The JSON export includes service selections, estimates, inspiration links and image metadata, but excludes image files. It is not a complete database backup or tested restore. Cloudflare D1 recovery and a restore rehearsal remain part of launch verification.</p></div><div class="studio-setting"><h3>Recent activity</h3>${
         state.activity
           .slice(0, 12)
@@ -446,6 +447,25 @@ export async function startStudio() {
               .join("") ||
             '<p class="studio-muted">No appointments saved yet.</p>';
       }
+      return;
+    }
+    if (kind === "texts") {
+      const t = state.texts;
+      show(
+        "Texts",
+        `<p class="studio-muted">Copy these from your Twilio console. The auth token is saved privately and never shown again.</p>` +
+          form(
+            "texts.save",
+            field("Account SID", "sid", "", "text", `autocomplete="off" spellcheck="false" ${t?.sid ? `placeholder="Saved: ${esc(t.sid)} · leave blank to keep"` : 'required placeholder="AC…"'}`) +
+              field("Auth token", "token", "", "password", `autocomplete="new-password" ${t?.hasToken ? 'placeholder="Saved · leave blank to keep"' : "required"}`) +
+              field("Twilio phone number", "from", t?.from || "", "tel", 'required placeholder="416 555 0123"') +
+              field("Text new requests to (optional)", "alertPhone", t?.alertPhone || "", "tel", 'placeholder="Bianca\'s mobile"'),
+          ) +
+          (t?.on
+            ? `<form class="studio-form" data-command="texts.test">${field("Send a test text to", "to", t.alertPhone || "", "tel", "required")}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button studio-button--light" type="submit">Send test text</button></div></form>` +
+              `<form class="studio-form" data-command="texts.off"><p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-link" type="submit">Turn off texts</button></div></form>`
+            : ""),
+      );
       return;
     }
     if (kind === "service") {
@@ -1005,6 +1025,11 @@ export async function startStudio() {
       }
       if (raw.action === "request.resolve" && raw.outcome === "confirm") {
         const l = [...leads, ...(state.attention || []), ...(state.requestedBlocks || [])].find((x) => x.id === raw.leadId);
+        if (saved?.texted) {
+          show("Booked", `<p class="studio-notice">${esc(l?.name || "The client")} is on your calendar. We texted them the booking and their private page link.</p><div class="studio-actions"><button class="studio-link" type="button" data-close>Done</button></div>`);
+          await load();
+          return;
+        }
         const first = String(l?.name || "").split(/\s+/)[0];
         let link = "";
         if (saved?.clientId)
@@ -1015,7 +1040,7 @@ export async function startStudio() {
         return;
       }
       dialog.close();
-      toast(demo ? "Saved in this demo only." : "Saved.");
+      toast(demo ? "Saved in this demo only." : raw.action === "texts.test" ? "Test text sent." : raw.action === "texts.off" ? "Texts are off." : "Saved.");
       await load();
     } catch (e) {
       err.textContent = (e as Error).message;
