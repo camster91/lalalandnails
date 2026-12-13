@@ -2,6 +2,7 @@ import {capacitySchema} from './booking-availability.ts';
 import {torontoDate} from './crm.ts';
 import {portalSchema} from './client-portal.ts';
 import {repairSchema} from './studio-repairs.ts';
+import {textSchema} from './texts.ts';
 // Additive, idempotent tables. Production records are never seeded with demo data.
 export const studioSchema = [
   `CREATE TABLE IF NOT EXISTS studio_clients (
@@ -31,6 +32,7 @@ export const studioSchema = [
   `CREATE TABLE IF NOT EXISTS studio_activity (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, record_id TEXT NOT NULL)`,
   ...portalSchema,
   ...repairSchema,
+  ...textSchema,
   `CREATE TABLE IF NOT EXISTS studio_photos (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, client_id TEXT NOT NULL REFERENCES studio_clients(id), object_key TEXT NOT NULL UNIQUE, content_type TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', archived_at INTEGER)`,
   ...["INSERT", "UPDATE"].map(
     (
