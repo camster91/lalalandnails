@@ -2,6 +2,7 @@
 // Only a SHA-256 digest of each link is stored; a new link replaces the old one.
 import { tokenDigest } from './studio-feed.ts';
 import { StudioError } from './studio-validation.ts';
+import { latestWaiver, waiverCurrent } from './waiver.ts';
 
 export const portalSchema = [
   `CREATE TABLE IF NOT EXISTS studio_client_links (
@@ -78,12 +79,13 @@ export type PortalView = {
   answers: { sensitivities: string; health: string };
   photoConsent: boolean;
   marketingConsent: boolean;
+  waiver: { signedAt: number | null; signedName: string; current: boolean };
 };
 
 export async function portalView(db: D1Database, token: string, now = Date.now()): Promise<PortalView | null> {
   const link = await findLink(db, token, now);
   if (!link) return null;
-  const [upcoming, past, last, form] = await Promise.all([
+  const [upcoming, past, last, form, signed] = await Promise.all([
     db
       .prepare(
         `SELECT a.id,a.start_at,a.end_at,a.service_name,a.price_cents,
@@ -101,6 +103,7 @@ export async function portalView(db: D1Database, token: string, now = Date.now()
       .prepare('SELECT sensitivities,health_notes FROM studio_client_forms WHERE client_id=? ORDER BY submitted_at DESC LIMIT 1')
       .bind(link.client_id)
       .first<{ sensitivities: string; health_notes: string }>(),
+    latestWaiver(db, link.client_id),
   ]);
   return {
     firstName: link.name.trim().split(/\s+/)[0] || 'there',
@@ -111,6 +114,11 @@ export async function portalView(db: D1Database, token: string, now = Date.now()
     answers: { sensitivities: form?.sensitivities ?? '', health: form?.health_notes ?? '' },
     photoConsent: link.photo_consent_at != null,
     marketingConsent: link.marketing_consent_at != null,
+    waiver: {
+      signedAt: signed?.signed_at ?? null,
+      signedName: signed?.signed_name ?? '',
+      current: waiverCurrent(signed?.signed_at ?? null, last?.last ?? null, signed?.version ?? null, now),
+    },
   };
 }
 

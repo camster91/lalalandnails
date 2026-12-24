@@ -440,12 +440,16 @@ export async function startStudio() {
             );
         const history = data.appointments;
         const clientForm = data.form as Row | null;
+        const signed = data.waiver as Row | null;
         const target = body.querySelector("#client-history");
         if (target)
           target.innerHTML =
             (clientForm
               ? `<p class="studio-notice">Client form filled ${dateLabel(torontoDate(new Date(clientForm.submitted_at)))}.${clientForm.health_notes ? ` Notes: ${esc(clientForm.health_notes)}` : ""}</p>`
               : "") +
+            (signed
+              ? `<p class="studio-notice">Waiver signed ${dateLabel(torontoDate(new Date(signed.signed_at)))} as ${esc(signed.signed_name)}${signed.current ? "" : ". It needs a new signature now"}. <a href="/api/admin/waiver?id=${encodeURIComponent(signed.id)}" target="_blank" rel="noopener">Open signed copy</a></p>`
+              : demo ? "" : '<p class="studio-muted">Waiver not signed yet. It\'s on the client link.</p>') +
             history
               .map(
                 (a: Row) =>
@@ -532,10 +536,10 @@ export async function startStudio() {
       }
       const url = await clientLink(id);
       const first = String(client?.name || "").split(/\s+/)[0];
-      const msg = `Hi ${first}, here's your La La Land Nails page with your visit details and a quick form: ${url}`;
+      const msg = `Hi ${first}, here's your La La Land Nails page with your visit details, a quick form and the waiver to sign before you come: ${url}`;
       show(
         "Client link",
-        `<p>This private page shows ${esc(first || "the client")}'s visits and a short form. Any older link stops working.</p><label class="studio-form">Link<input id="client-url" type="url" readonly value="${esc(url)}" /></label><div class="studio-actions">${client?.phone ? `<a class="studio-button" href="sms:${esc(client.phone)}?&body=${encodeURIComponent(msg)}">Text it</a>` : ""}${button("Copy link", "client-link-copy", "", true)}</div>`,
+        `<p>This private page shows ${esc(first || "the client")}'s visits, a short form and the waiver to sign. Any older link stops working.</p><label class="studio-form">Link<input id="client-url" type="url" readonly value="${esc(url)}" /></label><div class="studio-actions">${client?.phone ? `<a class="studio-button" href="sms:${esc(client.phone)}?&body=${encodeURIComponent(msg)}">Text it</a>` : ""}${button("Copy link", "client-link-copy", "", true)}</div>`,
       );
       return;
     }
