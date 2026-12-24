@@ -4,6 +4,7 @@ export type Snapshot = {
   date: string;
   dueClients?: Row[];
   clients: Row[];
+  clientChoices?: Row[];
   clientCount: { total: number };
   clientPage: number;
   services: Row[];
@@ -111,7 +112,7 @@ export const hidden = (c?: Row) =>
       ? `<input type="hidden" name="id" value="${esc(c.id)}"/><input type="hidden" name="version" value="${c.version}"/>`
       : "";
 export const form = (action: string, html: string, c?: Row) =>
-    `<form class="studio-form" data-command="${action}">${hidden(c)}${html}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button" type="submit">${action === "record.restore" ? "Restore record" : action === "record.archive" ? "Archive record" : "Save " + (action.split(".")[0] === "block" ? "blocked time" : action.split(".")[0])}</button><button class="studio-link" type="button" data-close>Cancel</button></div></form>`;
+    `<form class="studio-form" data-command="${action}">${hidden(c)}${html}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button" type="submit">${action === "record.restore" ? "Restore record" : action === "record.archive" ? "Archive record" : action === "payment.remove" ? "Remove payment" : action === "appointment.save" ? "Save booking" : "Save " + (action.split(".")[0] === "block" ? "blocked time" : action.split(".")[0])}</button><button class="studio-link" type="button" data-close>Cancel</button></div></form>`;
 export const empty = (heading: string, copy: string, action = "") =>
     `<div class="studio-empty"><h3>${heading}</h3><p>${copy}</p>${action}</div>`;
 export const head = (name: string, sub: string, action = "") =>

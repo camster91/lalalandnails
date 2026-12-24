@@ -3,6 +3,7 @@ import {torontoDate} from './crm.ts';
 import {resolveRequest} from './studio-requests.ts';
 import {createClientLink} from './client-portal.ts';
 import {bookRepair} from './studio-repairs.ts';
+import {addStarterServices} from './studio-services.ts';
 import {
   StudioError,
   torontoInstant,
@@ -19,6 +20,8 @@ export async function saveStudioCommand(
     return bookRepair(db, c, actor);
   if (c.action === "client.link")
     return createClientLink(db, c.clientId, actor);
+  if (c.action === "services.starter")
+    return addStarterServices(db, actor);
   const id = c.id ?? crypto.randomUUID(),
     now = Math.max(Date.now(), (c.version ?? 0) + 1);
   let mutation: D1PreparedStatement;
@@ -267,6 +270,10 @@ export async function saveStudioCommand(
       );
       break;
     }
+    case "payment.remove":
+      // For a mistyped amount. The activity log keeps who removed it and when.
+      mutation = db.prepare("DELETE FROM studio_payments WHERE id=?").bind(id);
+      break;
     case "payment.record":
       mutation = insert(
         "studio_payments",
@@ -397,6 +404,8 @@ export async function studioSnapshot(
     date,
     dueClients,
     clients,
+    // Everyone, for the client picker: the list above is one searched page.
+    clientChoices: await all("SELECT id,name,phone FROM studio_clients WHERE archived_at IS NULL ORDER BY name,id LIMIT 2000"),
     clientCount,
     clientPage: page,
     attention,
@@ -416,7 +425,9 @@ export async function studioSnapshot(
       "SELECT w.*,c.name client_name FROM studio_waitlist w JOIN studio_clients c ON c.id=w.client_id WHERE w.archived_at IS NULL ORDER BY consent_at LIMIT 250",
     ),
     payments: await all(
-      "SELECT * FROM studio_payments WHERE created_at>=? AND created_at<? ORDER BY created_at LIMIT 2000",
+      "SELECT * FROM studio_payments WHERE (created_at>=? AND created_at<?) OR appointment_id IN (SELECT id FROM studio_appointments WHERE start_at>=? AND start_at<?) ORDER BY created_at LIMIT 2000",
+      start,
+      end,
       start,
       end,
     ),

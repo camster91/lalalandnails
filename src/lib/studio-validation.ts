@@ -108,6 +108,10 @@ export function parseStudioCommand(raw: Record<string, unknown>) {
       version: null,
       clientId: uuid(raw.clientId),
     };
+  if (action === "services.starter")
+    return { action: "services.starter" as const, id: null, version: null };
+  if (action === "payment.remove")
+    return { action: "payment.remove" as const, id: id ?? invalid("Choose a payment."), version };
   if (action === "lead.create") {
     const phone = phoneKey(text(raw.phone, 40, true));
     if (!flag(raw.consent)) invalid("Confirm the client asked for a response.");
@@ -199,6 +203,24 @@ export function parseStudioCommand(raw: Record<string, unknown>) {
     )
       invalid("Choose a valid appointment status.");
     return { action: "appointment.status" as const, id, version, status };
+  }
+  if (action === "block.save" && raw.until) {
+    // Whole days off, from the first day to the last one.
+    const first = text(raw.date, 10, true), last = text(raw.until, 10, true);
+    const start = torontoInstant(first, "00:00");
+    const after = new Date(last + "T12:00Z");
+    if (last < first || Number.isNaN(after.getTime())) invalid("The last day off must be on or after the first.");
+    after.setUTCDate(after.getUTCDate() + 1);
+    const end = torontoInstant(after.toISOString().slice(0, 10), "00:00");
+    if (end - start > 62 * 86400000) invalid("Block up to 60 days at a time.");
+    return {
+      action: "block.save" as const,
+      id,
+      version,
+      start,
+      end,
+      label: text(raw.label, 120) || "Day off",
+    };
   }
   if (action === "block.save") {
     const start = torontoInstant(
