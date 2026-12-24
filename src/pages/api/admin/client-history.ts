@@ -3,6 +3,7 @@ import { getStaffAccess, privateHeaders } from "../../../lib/auth";
 import { getD1 } from "../../../lib/db";
 import { studioReady } from "./studio";
 import { uuid, StudioError } from "../../../lib/studio-validation";
+import { latestWaiver, waiverCurrent } from "../../../lib/waiver";
 export const prerender = false;
 export const GET: APIRoute = async ({ request, url }) => {
   const json = (v: unknown, status = 200) =>
@@ -28,7 +29,10 @@ export const GET: APIRoute = async ({ request, url }) => {
       )
       .bind(id)
       .first();
-    return json({ appointments: appointments.results, form, limit: 100 });
+    const signed = await latestWaiver(getD1(), id);
+    const lastVisit = (appointments.results as { start_at: number; status: string }[]).find((a) => a.status === "completed")?.start_at ?? null;
+    const waiver = signed ? { ...signed, current: waiverCurrent(signed.signed_at, lastVisit, signed.version) } : null;
+    return json({ appointments: appointments.results, form, waiver, limit: 100 });
   } catch (error) {
     return json(
       {

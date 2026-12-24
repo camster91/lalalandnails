@@ -8,6 +8,7 @@ import { StudioError } from '../../lib/studio-validation';
 import { sameOrigin } from '../../lib/same-origin';
 import { siteConfig } from '../../data/site';
 import { askBianca } from '../../lib/portal-actions';
+import { saveWaiver, waiver } from '../../lib/waiver';
 export const prerender = false;
 
 const headers = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'same-origin' };
@@ -24,6 +25,10 @@ try {
     if (data.get('intent') === 'ask') {
       await askBianca(token, data);
       return Astro.redirect(`/my/${token}?asked=1`, 303);
+    }
+    if (data.get('intent') === 'waiver') {
+      await saveWaiver(db, token, data);
+      return Astro.redirect(`/my/${token}?signed=1#waiver-title`, 303);
     }
     await saveClientForm(db, token, data);
     return Astro.redirect(`/my/${token}?saved=1`, 303);
@@ -42,9 +47,11 @@ try {
 if (!view && !error) Astro.response.status = 404;
 const saved = Astro.url.searchParams.has('saved') && !error;
 const asked = Astro.url.searchParams.has('asked') && !error;
+const signed = Astro.url.searchParams.has('signed') && !error;
 const tz = 'America/Toronto';
 const day = (n: number) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric' }).format(n);
 const clock = (n: number) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(n);
+const fullDay = (n: number) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: 'long', day: 'numeric' }).format(n);
 const money = (c: number) => new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(c / 100);
 ---
 <!doctype html>
@@ -121,6 +128,38 @@ const money = (c: number) => new Intl.NumberFormat('en-CA', { style: 'currency',
               </ul>
             </section>
           )}
+          <section class="my-card" aria-labelledby="waiver-title">
+            <h2 id="waiver-title">Waiver</h2>
+            {signed && <p class="my-notice" role="status">Thanks, your waiver is signed.</p>}
+            {view.waiver.current ? (
+              <>
+                <p>You signed this on {fullDay(view.waiver.signedAt!)} as {view.waiver.signedName}. You don't need to sign again yet.</p>
+                <details class="my-notes"><summary>Read the waiver</summary>
+                  <div class="my-waiver">
+                    <p><strong>{waiver.title}</strong><br />{waiver.subtitle}</p>
+                    {waiver.sections.map((s) => (<><h3>{s.heading}</h3>{s.paragraphs?.map((t) => <p>{t}</p>)}{s.bullets && <ul>{s.bullets.map((b) => <li>{b}</li>)}</ul>}</>))}
+                  </div>
+                </details>
+              </>
+            ) : (
+              <>
+                <p>{view.waiver.signedAt ? 'Please sign the waiver again. It needs a new signature each year, or after six months or more between visits.' : 'Please read and sign this before your visit. It takes about two minutes.'}</p>
+                <div class="my-waiver" tabindex="0" aria-label="Waiver text">
+                  <p><strong>{waiver.title}</strong><br />{waiver.subtitle}</p>
+                  {waiver.sections.map((s) => (<><h3>{s.heading}</h3>{s.paragraphs?.map((t) => <p>{t}</p>)}{s.bullets && <ul>{s.bullets.map((b) => <li>{b}</li>)}</ul>}</>))}
+                </div>
+                <form method="post" class="my-form">
+                  <input type="hidden" name="intent" value="waiver" />
+                  <label class="my-check"><input type="checkbox" name="agree" value="yes" required /> {waiver.agree}</label>
+                  <label>Type your full name to sign
+                    <input type="text" name="signature" required minlength="2" maxlength="120" autocomplete="name" />
+                  </label>
+                  <p class="my-muted">Date: {fullDay(Date.now())}</p>
+                  <button class="my-button" type="submit">Sign waiver</button>
+                </form>
+              </>
+            )}
+          </section>
           <section class="my-card" aria-labelledby="form-title">
             <h2 id="form-title">{view.formDone ? 'Your details' : 'Before your first visit'}</h2>
             {view.formDone && <p class="my-muted">You've filled this in. Change anything below and save.</p>}
@@ -156,6 +195,10 @@ const money = (c: number) => new Intl.NumberFormat('en-CA', { style: 'currency',
       .my-error { background: #fde8e8; color: #7a1010; padding: .75rem 1rem; border-radius: .75rem; }
       .my-form { display: grid; gap: 1rem; }
       .my-form label { display: grid; gap: .35rem; font-weight: 500; }
+      .my-form input[type=text] { font: inherit; padding: .65rem .75rem; border: 1px solid #d9c3bc; border-radius: .6rem; background: var(--paper); min-height: 48px; }
+      .my-waiver { max-height: 22rem; overflow-y: auto; border: 1px solid #ead9d3; border-radius: .75rem; padding: .25rem 1rem; margin: .75rem 0 1rem; background: var(--paper); font-size: .95rem; line-height: 1.55; }
+      .my-waiver h3 { font-size: 1rem; margin: 1rem 0 .35rem; }
+      .my-waiver ul { padding-left: 1.2rem; }
       .my-form textarea { font: inherit; padding: .65rem .75rem; border: 1px solid #d9c3bc; border-radius: .6rem; background: var(--paper); }
       .my-check { display: flex !important; grid-template-columns: none; gap: .6rem !important; align-items: flex-start; font-weight: 400 !important; }
       .my-check input { width: 1.25rem; height: 1.25rem; margin-top: .2rem; flex: none; }

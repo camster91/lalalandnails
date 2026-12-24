@@ -4,6 +4,7 @@ import {torontoDate} from './crm.ts';
 import {portalSchema} from './client-portal.ts';
 import {repairSchema} from './studio-repairs.ts';
 import {textSchema} from './texts.ts';
+import {waiverSchema} from './waiver.ts';
 // Additive, idempotent tables. Production records are never seeded with demo data.
 export const studioSchema = [
   `CREATE TABLE IF NOT EXISTS studio_clients (
@@ -32,6 +33,7 @@ export const studioSchema = [
   `CREATE TABLE IF NOT EXISTS studio_payments (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, appointment_id TEXT NOT NULL REFERENCES studio_appointments(id), amount_cents INTEGER NOT NULL CHECK(amount_cents>0), method TEXT NOT NULL CHECK(method IN ('cash','card','etransfer')), reference TEXT NOT NULL DEFAULT '')`,
   `CREATE TABLE IF NOT EXISTS studio_activity (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, record_id TEXT NOT NULL)`,
   ...portalSchema,
+  ...waiverSchema,
   ...repairSchema,
   ...textSchema,
   ...emailSchema,
