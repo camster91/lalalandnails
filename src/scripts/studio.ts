@@ -2,6 +2,9 @@ import {loadBookingEnquiryDetails} from './booking-enquiry-details';
 import { googleCalendarLink } from '../lib/studio-calendar';
 import { pages, esc, icon, initials, money, dateLabel, time, localTime, button, badge, field, area, check, select, hidden, form, empty, head, sectionHead, type Row, type Snapshot } from './studio-ui';
 import { torontoDate } from "../lib/crm";
+import { starterServices } from "../lib/studio-services";
+import { normalizePhone } from "../lib/phone";
+import { NoSignalError, SignedOutError, staffFetch } from "./staff-fetch";
 export async function startStudio() {
   const root = document.querySelector<HTMLElement>("#studio-app");
   if (!root || root.dataset.started) return;
@@ -21,7 +24,9 @@ export async function startStudio() {
     leadView = "active",
     leadStatus = "",
     date = demo ? "2026-10-23" : torontoDate(),
+    today = date,
     state: Snapshot,
+    loadedAt = 0,
     loading = 0;
   let page = pages.some((x) => x[0] === location.hash.slice(1))
       ? location.hash.slice(1)
@@ -34,6 +39,7 @@ export async function startStudio() {
     leads = d.demoLeads as unknown as Row[];
     leadTotal = leads.length;
   }
+  const signInButton = '<button class="studio-button" type="button" data-signin>Sign in again</button>';
   const toast = (text: string) => {
     const el = root.querySelector<HTMLElement>("#studio-message")!;
     el.textContent = text;
@@ -41,7 +47,7 @@ export async function startStudio() {
     toastTimer = window.setTimeout(() => (el.textContent = ""), 7000);
   };
   async function api(url: string, raw?: Record<string, unknown>) {
-    const r = await fetch(
+    const r = await staffFetch(
       url,
       raw
         ? {
@@ -51,13 +57,8 @@ export async function startStudio() {
           }
         : { headers: { Accept: "application/json" } },
     );
-    if (
-      r.redirected ||
-      !r.headers.get("content-type")?.includes("application/json")
-    )
-      throw Error(
-        "Your staff session may have expired. Reload and sign in again.",
-      );
+    if (!r.headers.get("content-type")?.includes("application/json"))
+      throw new SignedOutError();
     const data = (await r.json()) as Record<string, any>;
     if (!r.ok) throw Error(data.error || "The request could not be completed.");
     return data;
@@ -84,10 +85,27 @@ export async function startStudio() {
   function navigate(next: string) {
     page = next;
     location.hash = next;
-    render();
+    openPage();
     main.focus();
   }
-  async function load() {
+  /** Today always means today, even after looking at another day in the calendar or leaving the app open overnight. */
+  function openPage() {
+    if (page === "today" && !demo && date !== torontoDate()) {
+      date = today = torontoDate();
+      nav();
+      void load();
+    } else render();
+  }
+  /** An installed app has no reload button, so catch up whenever Bianca comes back to it. */
+  async function refresh() {
+    if (demo || document.hidden || dialog.open || !state) return;
+    const now = torontoDate();
+    if (now === today && Date.now() - loadedAt < 30000) return;
+    if (date === today) date = now;
+    today = now;
+    await load(true);
+  }
+  async function load(quiet = false) {
     const token = ++loading;
     try {
       const data = (
@@ -110,8 +128,18 @@ export async function startStudio() {
       state = { ...data, date };
       leads = records;
       leadTotal = total;
+      loadedAt = Date.now();
       render();
     } catch (e) {
+      if (token !== loading) return;
+      if (e instanceof SignedOutError) {
+        main.innerHTML = empty("You've been signed out", "Sign in again with a code sent to your email.", signInButton);
+        return;
+      }
+      if (quiet) {
+        toast(e instanceof NoSignalError ? "No signal. Showing what was loaded earlier." : (e as Error).message);
+        return;
+      }
       main.innerHTML = empty(
         "Unable to load your workspace",
         esc((e as Error).message),
@@ -131,6 +159,13 @@ export async function startStudio() {
         .map(([key, label, i]) => link(key, label, i))
         .join("") +
       `<button class="studio-nav-item studio-icon-button" style="width:auto" data-open="more" ${!["today", "calendar", "clients"].includes(page) ? 'aria-current="page"' : ""}>${icon("dots-three")}<span>More</span></button>`;
+  }
+  /** "9:00 a.m.–10:00 a.m." for part of a day, or the dates for whole days off. */
+  function blockLabel(b: Row) {
+    if (localTime(b.start_at) !== "00:00" || localTime(b.end_at) !== "00:00") return `${esc(time(b.start_at))}–${esc(time(b.end_at))}`;
+    const first = torontoDate(new Date(b.start_at)),
+      last = torontoDate(new Date(b.end_at - 1));
+    return first === last ? "All day" : `${dateLabel(first)} to ${dateLabel(last)}`;
   }
   function appointmentRow(a: Row) {
     const t = time(a.start_at),
@@ -202,14 +237,14 @@ export async function startStudio() {
       main.innerHTML =
         head(
           "Your schedule",
-          "Toronto time · appointment buffers are protected",
+          "Toronto time",
           button("Add booking", "appointment"),
         ) +
-        `<div class="studio-week-controls"><button class="studio-icon-button" data-shift="-7" aria-label="Previous week">${icon("caret-left")}</button><label>Calendar date<input type="date" id="calendar-date" value="${date}" min="2000-01-01" max="2099-12-31"/></label><button class="studio-icon-button" data-shift="7" aria-label="Next week">${icon("caret-right")}</button></div><div class="studio-calendar-days">${days.map((d) => `<button class="studio-day" data-date="${d.toISOString().slice(0, 10)}" aria-pressed="${d.toISOString().slice(0, 10) === date}">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getUTCDay()]}<strong>${d.getUTCDate()}</strong></button>`).join("")}</div>${sectionHead(dateLabel(date), button("Block time", "block", "", true))}${(state.requestedBlocks||[]).filter(r=>r.preferredDate===date).map(r=>`<div class="studio-notice"><strong>Requested ${esc(r.preferredTime)} · 2 hours</strong>${leadRow(r)}</div>`).join("")}${todays.length ? todays.map(appointmentRow).join("") : empty("No appointments for this day", "Add a manual booking when the client and service are ready.")}${state.blocks
-          .filter((b) => torontoDate(new Date(b.start_at)) === date)
+        `<div class="studio-week-controls"><button class="studio-icon-button" data-shift="-7" aria-label="Previous week">${icon("caret-left")}</button><label>Calendar date<input type="date" id="calendar-date" value="${date}" min="2000-01-01" max="2099-12-31"/></label><button class="studio-icon-button" data-shift="7" aria-label="Next week">${icon("caret-right")}</button></div><div class="studio-calendar-days">${days.map((d) => `<button class="studio-day" data-date="${d.toISOString().slice(0, 10)}" aria-pressed="${d.toISOString().slice(0, 10) === date}">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getUTCDay()]}<strong>${d.getUTCDate()}</strong></button>`).join("")}</div>${sectionHead(dateLabel(date), `<div class="studio-actions studio-actions--tight">${button("Block time", "block", "", true)}${button("Days off", "days-off", "", true)}</div>`)}${(state.requestedBlocks||[]).filter(r=>r.preferredDate===date).map(r=>`<div class="studio-notice"><strong>Requested ${esc(r.preferredTime)} · 2 hours</strong>${leadRow(r)}</div>`).join("")}${todays.length ? todays.map(appointmentRow).join("") : empty("No appointments for this day", "Add a manual booking when the client and service are ready.")}${state.blocks
+          .filter((b) => torontoDate(new Date(b.start_at)) <= date && torontoDate(new Date(b.end_at - 1)) >= date)
           .map(
             (b) =>
-              `<div class="studio-block"><strong>${esc(time(b.start_at))}–${esc(time(b.end_at))}</strong> · ${esc(b.label)}<div>${button("Remove block", "archive-block", b.id, true)}</div></div>`,
+              `<div class="studio-block"><strong>${blockLabel(b)}</strong> · ${esc(b.label)}<div>${button("Remove block", "archive-block", b.id, true)}</div></div>`,
           )
           .join("")}`;
     } else if (page === "enquiries") {
@@ -256,7 +291,7 @@ export async function startStudio() {
           "CAD · configure prices and durations before booking",
           button("Add service", "service"),
         ) +
-        `${state.services.map((s) => `<div class="studio-row"><span class="studio-initials">${icon("sparkle")}</span><div class="studio-row-main"><strong>${esc(s.name)}</strong><p>${esc(s.category)} · ${s.duration ? `${s.duration} min` : "Duration not set"} · ${s.buffer} min buffer</p><p>${money(s.price_cents)} · ${s.active ? "Available for booking" : "Inactive"}</p></div><button class="studio-icon-button" data-open="service" data-id="${esc(s.id)}" aria-label="Edit ${esc(s.name)}">${icon("pencil-simple")}</button></div>`).join("") || empty("Set up your service menu", "Add manicures, maintenance, removal, repairs, and length or nail-art packages. Prices are yours to confirm.")}<p class="studio-muted">Use separate service variants for combinations that need a different price or duration, such as a long set with detailed nail art.</p>`;
+        `${state.services.map((s) => `<div class="studio-row"><span class="studio-initials">${icon("sparkle")}</span><div class="studio-row-main"><strong>${esc(s.name)}</strong><p>${esc(s.category)} · ${s.duration ? `${s.duration} min` : "Duration not set"} · ${s.buffer} min buffer</p><p>${money(s.price_cents)} · ${s.active ? "Available for booking" : "Inactive"}</p></div><button class="studio-icon-button" data-open="service" data-id="${esc(s.id)}" aria-label="Edit ${esc(s.name)}">${icon("pencil-simple")}</button></div>`).join("") || empty("Set up your service menu", "Start with the prices on your website, or add your own.", button("Use my website prices", "services-starter"))}<p class="studio-muted">Use separate service variants for combinations that need a different price or duration, such as a long set with detailed nail art.</p>`;
     else if (page === "waitlist")
       main.innerHTML =
         head(
@@ -314,10 +349,13 @@ export async function startStudio() {
   }
   function settings() {
     return (
-      head("Studio settings", "Secure workspace · America/Toronto · CAD") +
+      head("Studio settings", "Toronto time · Canadian dollars") +
+      (matchMedia("(display-mode: standalone)").matches
+        ? ""
+        : `<div class="studio-setting"><h3>Put the studio on your phone</h3><p><strong>iPhone:</strong> open this page in Safari, tap Share, then Add to Home Screen, then Add. <strong>Android:</strong> open it in Chrome, tap the three dots, then Add to Home screen or Install app. The first time you open the icon, it may ask for one more email code.</p></div>`) +
       `<div class="studio-setting"><h3>Texts</h3><p>${state.texts?.on ? `On. Clients get a text when you confirm a booking and a reminder the evening before. Sent from ${esc(state.texts.from)}.${state.texts.alertPhone ? ` New requests are texted to ${esc(state.texts.alertPhone)}.` : ""}` : "Off. Add your Twilio details to text clients automatically."}</p><div class="studio-actions">${button(state.texts?.on ? "Text settings" : "Set up texts", "texts", "", true)}</div></div>` +
       `<div class="studio-setting"><h3>Emails</h3><p>${state.emails?.on ? `On. Clients who give an email get one when they request, when you confirm, change or cancel, and a reminder the day before. They can also sign in at /my to see their visits. Replies go to ${esc(state.emails.replyTo)}.` : "Off. Turn on to email clients about their bookings and let them sign in to see their visits."}</p><div class="studio-actions">${button(state.emails?.on ? "Email settings" : "Set up emails", "emails", "", true)}</div></div>` +
-      `<div class="studio-setting"><h3>Staff access</h3><p>Signed in as ${esc(state.staff)}. Staff access is controlled by Cloudflare Access.</p><div class="studio-actions"><a class="studio-link" href="/" target="_blank" rel="noopener">View website</a><a class="studio-link" href="/cdn-cgi/access/logout">Sign out</a></div></div><div class="studio-setting"><h3>Calendar subscription</h3><p>Subscribe to your private hosted calendar in Google Calendar, Apple Calendar or Outlook. Appointments, reschedules, cancellations and blocked time update when your calendar app refreshes. Client names, contact details and private notes are excluded.</p>${button("Manage calendar feed", "calendar-feed", "", true)}</div><div class="studio-setting"><h3>Online booking & availability</h3><p>Clients can request two-hour blocks Monday–Friday, 10 a.m.–3 p.m. Toronto time. One appointment or held request per day. Decline a request to release its day; archiving does not cancel it. Bianca confirms the service, price and visit details.</p></div><div class="studio-setting"><h3>Payments & deposits · Not connected</h3><p>Record payments already received on an appointment. Stripe checkout, deposits and refunds require the salon’s Stripe account, credentials, deposit rules and a verified webhook. No charge is made here.</p></div><div class="studio-setting"><h3>Reminders & review requests</h3><p>Day-before reminders go out by text and email once you turn those on above, only to clients with a confirmed booking. Review requests are not sent automatically. Follow-up dates create staff tasks only.</p></div><div class="studio-setting"><h3>Private client photos · Storage needed</h3><p>Photo consent is recorded in client profiles. Image uploads require a private storage binding and retention settings; no client photos are placed in the public site.</p></div><div class="studio-setting"><h3>Export & recovery</h3><p>Download a private JSON export of the studio tables. Keep it secure; it may contain client information. Export does not change records.</p>${button("Export records (no image files)", "export", "", true)} ${button("Archived records", "archived-records", "", true)}<p class="studio-muted">The JSON export includes service selections, estimates, inspiration links and image metadata, but excludes image files. It is not a complete database backup or tested restore. Cloudflare D1 recovery and a restore rehearsal remain part of launch verification.</p></div><div class="studio-setting"><h3>Recent activity</h3>${
+      `<div class="studio-setting"><h3>Staff access</h3><p>Signed in as ${esc(state.staff)}. Only approved emails can sign in.</p><div class="studio-actions"><a class="studio-link" href="/" target="_blank" rel="noopener">View website</a><a class="studio-link" href="/cdn-cgi/access/logout">Sign out</a></div></div><div class="studio-setting"><h3>Calendar subscription</h3><p>See your bookings and time off in Google Calendar, Apple Calendar or Outlook. It updates by itself, sometimes a few hours later. Client names and notes are left out.</p>${button("Manage calendar feed", "calendar-feed", "", true)}</div><div class="studio-setting"><h3>Online booking & availability</h3><p>Clients can ask for a two-hour spot, Monday to Friday, 10 a.m. to 3 p.m., one client a day. A request holds its day until you confirm it or tap Can't take it. Use Days off in the calendar to close days.</p></div><div class="studio-setting"><h3>Payments</h3><p>Open a booking to record cash, card or e-transfer you were paid. The studio doesn't take cards or online deposits.</p></div><div class="studio-setting"><h3>Reminders</h3><p>Clients with a confirmed booking get a reminder the day before, once you turn on texts or emails above.</p></div><div class="studio-setting"><h3>Your records</h3><p>Download a copy of your bookings and clients, or bring back something you archived. Keep the download private.</p>${button("Download records", "export", "", true)} ${button("Archived records", "archived-records", "", true)}<p class="studio-muted">Pictures are not in the download.</p></div><div class="studio-setting"><h3>Recent activity</h3>${
         state.activity
           .slice(0, 12)
           .map(
@@ -337,6 +375,14 @@ export async function startStudio() {
       // after creating or disabling a calendar link). Keep keyboard focus inside.
       dialog.querySelector<HTMLButtonElement>("[data-close]")?.focus();
     }
+  }
+  /** Name and phone boxes appear only while "New client" is picked. */
+  function showNewClient() {
+    const box = body.querySelector<HTMLElement>("[data-new-client]");
+    if (!box) return;
+    const on = (body.querySelector("[name=clientId]") as HTMLSelectElement | null)?.value === "new";
+    box.hidden = !on;
+    box.querySelectorAll("input").forEach((i) => (i.required = on));
   }
   async function open(kind: string, id = "") {
     const client = state.clients.find((c) => c.id === id),
@@ -448,7 +494,7 @@ export async function startStudio() {
               ? `<p class="studio-notice">Client form filled ${dateLabel(torontoDate(new Date(clientForm.submitted_at)))}.${clientForm.health_notes ? ` Notes: ${esc(clientForm.health_notes)}` : ""}</p>`
               : "") +
             (signed
-              ? `<p class="studio-notice">Waiver signed ${dateLabel(torontoDate(new Date(signed.signed_at)))} as ${esc(signed.signed_name)}${signed.current ? "" : ". It needs a new signature now"}. <a href="/api/admin/waiver?id=${encodeURIComponent(signed.id)}" target="_blank" rel="noopener">Open signed copy</a></p>`
+              ? `<p class="studio-notice">Waiver signed ${dateLabel(torontoDate(new Date(signed.signed_at)))} as ${esc(signed.signed_name)}${signed.current ? "" : ". It needs a new signature now"}. <button class="studio-link" data-open="waiver" data-id="${esc(signed.id)}">Open signed copy</button></p>`
               : demo ? "" : '<p class="studio-muted">Waiver not signed yet. It\'s on the client link.</p>') +
             history
               .map(
@@ -458,6 +504,14 @@ export async function startStudio() {
               .join("") ||
             '<p class="studio-muted">No appointments saved yet.</p>';
       }
+      return;
+    }
+    if (kind === "waiver") {
+      // Shown inside the app: a new tab can lose Bianca's sign-in on an iPhone.
+      const r = await staffFetch(`/api/admin/waiver?id=${encodeURIComponent(id)}`);
+      const page = await r.text();
+      show("Signed waiver", '<iframe class="studio-frame" title="Signed waiver"></iframe>');
+      body.querySelector("iframe")!.srcdoc = page;
       return;
     }
     if (kind === "emails") {
@@ -480,7 +534,7 @@ export async function startStudio() {
       const t = state.texts;
       show(
         "Texts",
-        `<p class="studio-muted">Copy these from your Twilio console. The auth token is saved privately and never shown again.</p>` +
+        `<p class="studio-muted">Copy these from your Twilio account. The auth token is saved privately and never shown again.</p>` +
           form(
             "texts.save",
             field("Account SID", "sid", "", "text", `autocomplete="off" spellcheck="false" ${t?.sid ? `placeholder="Saved: ${esc(t.sid)} · leave blank to keep"` : 'required placeholder="AC…"'}`) +
@@ -557,25 +611,28 @@ export async function startStudio() {
         "[name=clientId]",
       ) as HTMLSelectElement | null;
       if (el) el.value = id;
+      showNewClient();
       return;
     }
     if (kind === "appointment" || kind === "convert") {
       if (kind === "appointment" && !id) convertLead = undefined;
       if (kind === "convert") convertLead = lead;
       const booking = appointment;
-      if (!booking && (!state.clients.length || !state.services.some((s) => s.active))) {
+      if (!booking && !state.services.some((s) => s.active)) {
         show(
           "Set up your first booking",
           empty(
-            "A client and service are needed",
-            "Add a client and configure at least one active service with a price and duration.",
-            button("Add client", "client") +
-              button("Set up services", "services-link", "", true),
+            "Your service menu is empty",
+            "Add your services once, then you can book anyone.",
+            `<div class="studio-actions">${button("Use my website prices", "services-starter")}${button("Add my own", "services-link", "", true)}</div>`,
           ),
         );
         return;
       }
-      const choices = [...state.clients];
+      const choices = [...(state.clientChoices || state.clients)];
+      const leadPhone = convertLead?.phone ? normalizePhone(String(convertLead.phone)) : null;
+      const known = leadPhone ? choices.find((c) => c.phone === leadPhone) : undefined;
+      const newClient: Row = { id: "new", version: 0, name: "+ New client" };
       if (booking && !choices.some((c) => c.id === booking.client_id))
         choices.push({
           id: booking.client_id,
@@ -584,16 +641,19 @@ export async function startStudio() {
         });
       show(
         booking
-          ? "Reschedule appointment"
+          ? "Change booking"
           : convertLead
             ? "Book from enquiry"
             : "Add booking",
         form(
           "appointment.save",
           (convertLead
-            ? `<p class="studio-notice">Booking enquiry from ${esc(convertLead.name)}. Select their existing client record, or add them first.</p><input type="hidden" name="leadId" value="${esc(convertLead.id)}"/>`
+            ? `<p class="studio-notice">From ${esc(convertLead.name)}'s enquiry.</p><input type="hidden" name="leadId" value="${esc(convertLead.id)}"/>`
             : "") +
-            select("Client", "clientId", choices, booking?.client_id || "") +
+            select("Client", "clientId", booking ? choices : [newClient, ...choices], booking?.client_id || known?.id || (convertLead || !choices.length ? "new" : "")) +
+            (booking
+              ? ""
+              : `<div class="studio-form-grid" data-new-client hidden>${field("Name", "newName", convertLead?.name || "", "text", 'maxlength="120"')}${field("Phone", "newPhone", convertLead?.phone || "", "tel", 'maxlength="40"')}</div>`) +
             select(
               "Service",
               "serviceId",
@@ -612,8 +672,17 @@ export async function startStudio() {
           booking,
         ),
       );
+      showNewClient();
       const requestDetails=body.querySelector<HTMLElement>('[data-conversion-details]');
       if(requestDetails&&convertLead&&!demo)void loadBookingEnquiryDetails(requestDetails,convertLead.id);
+      return;
+    }
+    if (kind === "services-starter") {
+      show(
+        "Use my website prices",
+        `<p class="studio-muted">This adds these to your menu so you can book clients yourself. You can change any of them after. Changing a price here does not change the website.</p>${starterServices.map((s) => `<div class="studio-row"><div class="studio-row-main"><strong>${esc(s.name)}</strong><p>${s.duration} min</p></div>${money(s.priceCents)}</div>`).join("")}` +
+          form("services.starter", ""),
+      );
       return;
     }
     if (kind === "services-link") {
@@ -626,7 +695,21 @@ export async function startStudio() {
       const calendarLink=googleCalendarLink({start_at:a.start_at,end_at:a.end_at,status:a.status});
       show(
         "Appointment",
-        `<h3>${esc(a.client_name)}</h3><dl class="studio-details"><div><dt>Service</dt><dd>${esc(a.service_name)}</dd></div><div><dt>When · Toronto</dt><dd>${dateLabel(torontoDate(new Date(a.start_at)))} · ${esc(time(a.start_at))}–${esc(time(a.end_at))}</dd></div><div><dt>${a.repair_of ? "Price" : "Saved service price"}</dt><dd>${a.repair_of ? "Free repair" : money(a.price_cents)}</dd></div>${a.repair_of ? "" : `<div><dt>Paid</dt><dd>${a.paid_cents ? `${money(a.paid_cents)}${a.paid_cents < a.price_cents ? ` of ${money(a.price_cents)}` : ""}` : "Not paid yet"}</dd></div>`}<div><dt>Notes</dt><dd>${esc(a.notes || "No notes yet.")}</dd></div></dl>${badge(a.status)}<div class="studio-actions">${a.phone ? `<a class="studio-button studio-button--light" href="tel:${esc(a.phone)}">Call client</a><a class="studio-button studio-button--light" href="sms:${esc(a.phone)}">Text client</a>` : ""}${calendarLink?`<a class="studio-button studio-button--light" href="${esc(calendarLink)}" target="_blank" rel="noopener noreferrer">${icon("calendar-plus")} Add to Google Calendar</a>`:''}${button("Reschedule", "appointment", id, true)}${a.repair_of ? "" : button("Record payment", "payment", id, true)}${repairOpen(a) ? button(`Free repair · until ${dateLabel(torontoDate(new Date(a.start_at + 7 * 86400000)))}`, "repair", id, true) : ""}</div>${a.repairs ? `<p class="studio-muted">Free repair booked for this visit.</p>` : ""}<form class="studio-form" data-command="appointment.status" style="margin-top:20px">${hidden(a)}<label>Status<select name="status">${["confirmed", "completed", "cancelled", "no-show"].map((s) => `<option ${s === a.status ? "selected" : ""}>${s}</option>`).join("")}</select></label><p class="studio-form-error" role="alert"></p><button class="studio-button">Save status</button></form><p class="studio-muted" style="margin-top:16px">These changes do not send a message or issue a refund. Google Calendar opens a separate event draft; review and save it there. Rescheduling or cancelling here does not update that calendar copy.</p>`,
+        `<h3>${esc(a.client_name)}</h3><dl class="studio-details"><div><dt>Service</dt><dd>${esc(a.service_name)}</dd></div><div><dt>When · Toronto</dt><dd>${dateLabel(torontoDate(new Date(a.start_at)))} · ${esc(time(a.start_at))}–${esc(time(a.end_at))}</dd></div><div><dt>${a.repair_of ? "Price" : "Saved service price"}</dt><dd>${a.repair_of ? "Free repair" : money(a.price_cents)}</dd></div>${a.repair_of ? "" : `<div><dt>Paid</dt><dd>${a.paid_cents ? `${money(a.paid_cents)}${a.paid_cents < a.price_cents ? ` of ${money(a.price_cents)}` : ""}` : "Not paid yet"}</dd></div>`}<div><dt>Notes</dt><dd>${esc(a.notes || "No notes yet.")}</dd></div></dl>${badge(a.status)}<div class="studio-actions">${a.phone ? `<a class="studio-button studio-button--light" href="tel:${esc(a.phone)}">Call client</a><a class="studio-button studio-button--light" href="sms:${esc(a.phone)}">Text client</a>` : ""}${calendarLink?`<a class="studio-button studio-button--light" href="${esc(calendarLink)}" target="_blank" rel="noopener noreferrer">${icon("calendar-plus")} Add to Google Calendar</a>`:''}${button("Change or move", "appointment", id, true)}${a.repair_of ? "" : button("Record payment", "payment", id, true)}${repairOpen(a) ? button(`Free repair · until ${dateLabel(torontoDate(new Date(a.start_at + 7 * 86400000)))}`, "repair", id, true) : ""}</div>${state.payments
+          .filter((p) => p.appointment_id === a.id)
+          .map((p) => `<p>${money(p.amount_cents)} · ${p.method === "etransfer" ? "E-transfer" : p.method === "card" ? "Card" : "Cash"} · ${dateLabel(torontoDate(new Date(p.created_at)))} <button class="studio-link" data-open="payment-remove" data-id="${esc(p.id)}">Remove</button></p>`)
+          .join("")}${a.repairs ? `<p class="studio-muted">Free repair booked for this visit.</p>` : ""}<form class="studio-form" data-command="appointment.status" style="margin-top:20px">${hidden(a)}<label>Status<select name="status">${["confirmed", "completed", "cancelled", "no-show"].map((s) => `<option ${s === a.status ? "selected" : ""}>${s}</option>`).join("")}</select></label><p class="studio-form-error" role="alert"></p><button class="studio-button">Save status</button></form><p class="studio-muted" style="margin-top:16px">${state.emails?.on ? `Moving or cancelling emails ${a.email ? "the client" : "clients who gave an email; this one didn't"}.` : "Moving or cancelling does not tell the client. Text them yourself."} It doesn't refund anyone or change a copy you saved in Google Calendar.</p>`,
+      );
+      return;
+    }
+    if (kind === "days-off") {
+      show(
+        "Days off",
+        form(
+          "block.save",
+          `<p class="studio-muted">Clients can't ask for these days online. Booked days have to be moved first.</p><div class="studio-form-grid">${field("First day", "date", date, "date", "required")}${field("Last day", "until", date, "date", "required")}</div>` +
+            field("Note for you", "label", "", "text", 'maxlength="120" placeholder="Holiday"'),
+        ),
       );
       return;
     }
@@ -670,6 +753,15 @@ export async function startStudio() {
       );
       return;
     }
+    if (kind === "payment-remove") {
+      const p = state.payments.find((x) => x.id === id);
+      if (p)
+        show(
+          "Remove payment",
+          form("payment.remove", `<input type="hidden" name="id" value="${esc(id)}"/><input type="hidden" name="version" value="1"/><p>Remove the ${money(p.amount_cents)} you recorded? Use this for a mistake. It doesn't refund anyone.</p>`),
+        );
+      return;
+    }
     if (kind === "payment" && appointment) {
       show(
         "Record a payment received",
@@ -704,7 +796,7 @@ export async function startStudio() {
         ? ""
         : past
           ? `<form class="studio-form" data-command="request.resolve"><input type="hidden" name="leadId" value="${esc(id)}"/><p class="studio-notice">This date has passed and it was never confirmed here. What happened?</p>${priceField}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button" name="outcome" value="attended">Came in</button><button class="studio-button studio-button--light" name="outcome" value="no-show">No-show</button><button class="studio-button studio-button--light" name="outcome" value="not-booked">Never booked</button></div></form>`
-          : `<form class="studio-form" data-command="request.resolve"><input type="hidden" name="leadId" value="${esc(id)}"/>${priceField}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button" name="outcome" value="confirm">Confirm booking</button><button class="studio-button studio-button--light" name="outcome" value="not-booked">Can't take it</button></div><p class="studio-muted">Confirm adds the client and the appointment for you. Can't take it frees the day. Neither one messages the client.</p></form>`;
+          : `<form class="studio-form" data-command="request.resolve"><input type="hidden" name="leadId" value="${esc(id)}"/>${priceField}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button" name="outcome" value="confirm">Confirm booking</button><button class="studio-button studio-button--light" name="outcome" value="not-booked">Can't take it</button></div><p class="studio-muted">Confirm adds the client and the appointment for you. Can't take it frees the day. ${state.texts?.on || (state.emails?.on && l.email) ? "Confirm also tells the client. Can't take it doesn't." : "Neither one messages the client."}</p></form>`;
       show(
         l.preferredDate ? "Booking request" : "Appointment enquiry",
         `<h3>${esc(l.name)}</h3>${badge(l.status)}${l.preferredDate ? `<p class="studio-notice"><strong>${dateLabel(l.preferredDate)} · ${esc(l.preferredTime)}</strong> · two hours</p>` : ""}<section data-enquiry-details aria-label="Service and inspiration"></section>${l.notes ? `<p style="margin-top:12px">${esc(l.notes)}</p>` : ""}<div class="studio-actions">${l.phone ? `<a class="studio-button studio-button--light" href="tel:${esc(l.phone)}">Call</a><a class="studio-button studio-button--light" href="sms:${esc(l.phone)}">Text</a>` : ""}${l.preferredDate ? "" : button("Create booking", "convert", id)}</div>${resolve}<details style="margin-top:24px"><summary>Notes and follow-up</summary><form class="studio-form" data-lead="${esc(id)}"><input type="hidden" name="updatedAt" value="${l.updatedAt}"/><label>Status<select name="status">${["pending", "contacted", ...(["confirmed", "declined", "completed"].includes(l.status) || !l.preferredDate ? ["confirmed", "declined", "completed"] : [])].map((s) => `<option ${s === l.status ? "selected" : ""}>${s}</option>`).join("")}</select></label>${field("Follow-up date", "followUpDate", l.followUpDate || "", "date", 'min="2000-01-01" max="2099-12-31"')}${area("Private staff note", "adminNote", l.adminNote || "", 500)}<p class="studio-form-error" role="alert"></p><div class="studio-actions"><button class="studio-button" name="action" value="update">Save</button><button class="studio-button studio-button--light" name="action" value="${l.archivedAt ? "restore" : "archive"}">${l.archivedAt ? "Restore" : "Archive"}</button></div></form></details>`,
@@ -933,6 +1025,10 @@ export async function startStudio() {
         navigate(el.dataset.page);
         return;
       }
+      if (el.hasAttribute("data-signin")) {
+        location.reload();
+        return;
+      }
       if (el.hasAttribute("data-retry")) {
         await load();
         return;
@@ -968,13 +1064,12 @@ export async function startStudio() {
           toast("Demo preview: production exports require staff sign-in.");
           return;
         }
-        const r = await fetch("/api/admin/studio-export", {
+        const r = await staffFetch("/api/admin/studio-export", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: "{}",
         });
-        if (!r.ok || r.redirected)
-          throw Error("Export could not be created. Sign in again if needed.");
+        if (!r.ok) throw Error("The download could not be made. Please try again.");
         const blob = await r.blob(),
           url = URL.createObjectURL(blob),
           a = document.createElement("a");
@@ -991,6 +1086,7 @@ export async function startStudio() {
   });
   root.addEventListener("change", async (event) => {
     const el = event.target as HTMLInputElement;
+    if (el.name === "clientId") showNewClient();
     if (el.id === "calendar-date" && el.value) {
       date = el.value;
       await load();
@@ -1049,8 +1145,19 @@ export async function startStudio() {
           raw.amountCents = Math.round(Number(raw.amount) * 100);
           delete raw.amount;
         }
-        if (demo) await demoSave(raw);
-        else saved = await api("/api/admin/studio", raw);
+        const send = async (command: Record<string, any>) => (demo ? demoSave(command).then(() => null) : api("/api/admin/studio", command));
+        if (raw.action === "appointment.save" && raw.clientId === "new") {
+          const client = { action: "client.save", name: raw.newName, phone: raw.newPhone, ...(demo ? { id: `demo-${Date.now()}` } : {}) };
+          const made = await send(client);
+          raw.clientId = String(made?.id ?? client.id);
+          // If the time turns out to be taken, trying again must not add this client twice.
+          const picker = f.querySelector("[name=clientId]") as unknown as HTMLSelectElement;
+          picker.add(new Option(String(raw.newName), raw.clientId, true, true));
+          showNewClient();
+        }
+        delete raw.newName;
+        delete raw.newPhone;
+        saved = await send(raw);
       }
       if (raw.action === "request.resolve" && raw.outcome === "confirm") {
         const l = [...leads, ...(state.attention || []), ...(state.requestedBlocks || [])].find((x) => x.id === raw.leadId);
@@ -1074,6 +1181,10 @@ export async function startStudio() {
       await load();
     } catch (e) {
       err.textContent = (e as Error).message;
+      if (e instanceof SignedOutError) {
+        err.textContent = "You've been signed out, so this wasn't saved. ";
+        err.insertAdjacentHTML("beforeend", signInButton);
+      }
       err.tabIndex = -1;
       err.focus();
     } finally {
@@ -1084,8 +1195,13 @@ export async function startStudio() {
     const next = location.hash.slice(1);
     if (pages.some((p) => p[0] === next)) {
       page = next;
-      render();
+      openPage();
     }
   });
+  if (!demo) {
+    document.addEventListener("visibilitychange", () => void refresh());
+    window.addEventListener("online", () => void refresh());
+    navigator.serviceWorker?.register("/studio-sw.js", { scope: "/admin" }).catch(() => {});
+  }
   await load();
 }
